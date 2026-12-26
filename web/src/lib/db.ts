@@ -1,5 +1,6 @@
 // Veritabanı uygulamasının API tipleri ve yardımcıları (sözleşme: 0.6 Database API).
 import { ApiError, api, notifyUnauthorized } from './api'
+import { inApp, saveInApp } from './app'
 
 export type Engine = 'mysql' | 'mariadb' | 'postgres'
 export type TlsMode = 'off' | 'prefer' | 'require' | 'verify'
@@ -114,6 +115,7 @@ function fileName(cd: string | null) {
 }
 
 export function saveBlob(blob: Blob, name: string) {
+  if (inApp) { saveInApp(blob, name); return }
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = name

@@ -132,6 +132,8 @@ export interface Me {
   permissions: Partial<Record<AppId, Level>>
   workspace: { enabled: boolean; ready: boolean }
   desktop?: { wallpaper?: string; dock: string[] | null; widgets: string[] | null; custom?: number } | null
+  // Kokpit Mobil'in içinde açıldıysa gelir; admin: yönetici ekranları kilidi açık
+  app?: { admin: boolean }
   // Sunucu bilgileri (yöneticiye gelir; yeni yanıtta yoksa gösterilmez)
   hostname?: string; ip?: string; telegram?: boolean
   version?: string; updateAvailable?: boolean; latestVersion?: string; repo?: string

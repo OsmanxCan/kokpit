@@ -102,6 +102,10 @@ type Session struct {
 	CreatedAt int64  `json:"createdAt"`
 	LastSeen  int64  `json:"lastSeen"`
 	ExpiresAt int64  `json:"expiresAt"`
+	// Device oturumu Kokpit Mobil'in içindeki ekranlar için açan kayıtlı telefon (2.0).
+	Device string `json:"device,omitempty"`
+	// DeviceAdmin telefonun ekran kilidi açılarak yönetici ekranı istendi.
+	DeviceAdmin bool `json:"deviceAdmin,omitempty"`
 }
 
 type AuditEntry struct {

@@ -5,6 +5,7 @@ import {
   ChevronRight, File as FileIcon, FolderOpen, Folder, HardDrive, Lightbulb, LoaderCircle, RefreshCw, Search, Square, Trash2, Unplug, AlertCircle,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { inApp } from '../lib/app'
 import { usePoll } from '../lib/hooks'
 import { bytes, dateTime } from '../lib/format'
 import { Button, Card, ConfirmButton, ErrorBox, Loading, Tag, cn, toast } from '../components/ui'
@@ -325,7 +326,7 @@ function Folders({ path, onPath }: { path: string | null; onPath: (p: string) =>
                 </div>
                 <span className="shrink-0 text-sm font-medium tabular-nums">{bytes(r.x.size)}</span>
                 <div className="flex shrink-0 items-center">
-                  {t && <Link to={filesLink(t, !isDir)} title="Sunucu dosyalarında aç" aria-label={`${r.x.name}: sunucu dosyalarında aç`} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><FolderOpen size={15} /></Link>}
+                  {t && !inApp && <Link to={filesLink(t, !isDir)} title="Sunucu dosyalarında aç" aria-label={`${r.x.name}: sunucu dosyalarında aç`} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><FolderOpen size={15} /></Link>}
                   {t?.deletable && (
                     <ConfirmButton variant="ghost" size="icon" confirmText="Sil" onConfirm={() => del(r.x.path)} aria-label={`${r.x.name} sil`}><Trash2 size={15} /></ConfirmButton>
                   )}
@@ -365,7 +366,7 @@ function TopFiles({ onOpenDir }: { onOpenDir: (p: string) => void }) {
               </div>
               <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{dateTime(f.mtime)}</span>
               <span className="shrink-0 text-sm font-medium tabular-nums">{bytes(f.size)}</span>
-              {f.target && <Link to={filesLink(f.target, true)} title="Sunucu dosyalarında aç" aria-label={`${f.name}: sunucu dosyalarında aç`} className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><FolderOpen size={15} /></Link>}
+              {f.target && !inApp && <Link to={filesLink(f.target, true)} title="Sunucu dosyalarında aç" aria-label={`${f.name}: sunucu dosyalarında aç`} className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><FolderOpen size={15} /></Link>}
               {f.target?.deletable && <ConfirmButton variant="ghost" size="icon" confirmText="Sil" onConfirm={() => del(f.path)} aria-label={`${f.name} sil`}><Trash2 size={15} /></ConfirmButton>}
             </li>
           )

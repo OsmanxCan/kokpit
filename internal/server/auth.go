@@ -35,6 +35,9 @@ type sessionInfo struct {
 	TokenH string
 	User   store.User // sırları temizlenmiş kopya
 	Role   roles.Role
+	Device string // Kokpit Mobil'den geldiyse kayıtlı cihazın kimliği
+	// DeviceAdmin telefonda yönetici ekranları açık mı (bkz. store.Session)
+	DeviceAdmin bool
 }
 
 // Admin oturumdaki kullanıcı Yönetici mi?
@@ -74,18 +77,40 @@ func clientIP(r *http.Request) string {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req loginRequest
+	if !readLogin(w, r, &req) {
+		return
+	}
+	username, ok := s.checkLogin(w, r, req)
+	if !ok {
+		return
+	}
+	ip := clientIP(r)
+	s.issueSession(w, r, username)
+	s.st.Audit(username, ip, "giris", "panel", true, r.UserAgent())
+	s.alerts.Fire("panel_login", ip+username, map[string]string{"kullanici": username, "ip": ip})
+	writeJSON(w, map[string]any{"ok": true, "username": username})
+}
+
+type loginRequest struct{ Username, Password, Code string }
+
+func readLogin(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(v); err != nil {
+		writeErr(w, 400, "Geçersiz istek")
+		return false
+	}
+	return true
+}
+
+// checkLogin şifre, 2FA, deneme sınırı ve hesap durumunu denetler. Uygun değilse yanıtı yazar.
+func (s *Server) checkLogin(w http.ResponseWriter, r *http.Request, req loginRequest) (username string, passed bool) {
 	ip := clientIP(r)
 	n := s.st.FailCount(ip, store.Now()-failWindow)
 	if n >= maxFails {
 		writeErr(w, 429, "Çok fazla hatalı deneme. 15 dakika sonra tekrar dene.")
 		return
 	}
-	var req struct{ Username, Password, Code string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		writeErr(w, 400, "Geçersiz istek")
-		return
-	}
-	username := strings.TrimSpace(req.Username)
+	username = strings.TrimSpace(req.Username)
 	u, found := s.st.User(username)
 	ok := false
 	if !found || u.PassHash == "" || u.TOTPSecret == "" { // davetli (henüz şifresi yok) kullanıcı da buraya düşer
@@ -115,13 +140,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, msgWorkspaceClosed)
 		return
 	}
-	s.issueSession(w, r, username)
-	s.st.Audit(username, ip, "giris", "panel", true, r.UserAgent())
-	s.alerts.Fire("panel_login", ip+username, map[string]string{"kullanici": username, "ip": ip})
-	writeJSON(w, map[string]any{"ok": true, "username": username})
+	return username, true
 }
 
 func (s *Server) session(r *http.Request) (*sessionInfo, bool) {
+	if token, ok := bearer(r); ok {
+		return s.deviceSession(r, token)
+	}
 	c, err := r.Cookie(cookieName)
 	if err != nil || len(c.Value) != 64 {
 		return nil, false
@@ -132,13 +157,18 @@ func (s *Server) session(r *http.Request) (*sessionInfo, bool) {
 		return nil, false
 	}
 	now := store.Now()
-	if now > x.ExpiresAt || now-x.LastSeen > int64(sessionIdle.Seconds()) || (s.set.Get().SessionIPBind && x.IP != clientIP(r)) {
+	if now > x.ExpiresAt || now-x.LastSeen > int64(sessionIdle.Seconds()) || (s.set.Get().SessionIPBind && x.Device == "" && x.IP != clientIP(r)) {
 		s.st.DeleteSession(th)
 		return nil, false
 	}
 	u, still := s.st.User(x.Username)
 	// UserID: aynı adla yeniden açılmış bir hesap, eski hesabın oturumunu kullanamaz
 	if !still || x.CreatedAt < u.UpdatedAt || u.Status != store.StatusActive || (x.UserID != "" && x.UserID != u.ID) {
+		s.st.DeleteSession(th)
+		return nil, false
+	}
+	// Telefonun kaydı kaldırılınca uygulamanın içindeki ekranlar da kapanır
+	if x.Device != "" && (s.Mobile == nil || !s.Mobile.Has(u.ID, x.Device)) {
 		s.st.DeleteSession(th)
 		return nil, false
 	}
@@ -150,7 +180,7 @@ func (s *Server) session(r *http.Request) (*sessionInfo, bool) {
 	if now-x.LastSeen > 30 {
 		s.st.TouchSession(th, now)
 	}
-	return &sessionInfo{Username: x.Username, UserID: u.ID, TokenH: th, User: u.Public(), Role: role}, true
+	return &sessionInfo{Username: x.Username, UserID: u.ID, TokenH: th, User: u.Public(), Role: role, Device: x.Device, DeviceAdmin: x.DeviceAdmin}, true
 }
 
 // useTOTP kodu doğrular; aynı zaman adımının tekrar kullanılmasını engeller.
@@ -202,6 +232,12 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		if r.Method != http.MethodGet && r.Header.Get("X-Panel") != "1" {
 			writeErr(w, 403, "CSRF koruması: geçersiz istek")
 			return
+		}
+		if si.Device != "" {
+			if msg := deviceDenied(si, r.URL.Path); msg != "" {
+				writeErr(w, 403, msg)
+				return
+			}
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey("s"), si)))
 	}
@@ -293,6 +329,9 @@ func (s *Server) meView(r *http.Request) map[string]any {
 		"workspace":   map[string]any{"enabled": s.workspaceEnabled(), "ready": s.workspaceReady()},
 		"desktop":     u.Desktop,
 	}
+	if si.Device != "" { // arayüz uygulamanın içinde: ana ekran, dock ve bazı bölümler gizlenir
+		out["app"] = map[string]any{"admin": si.Admin() && si.DeviceAdmin}
+	}
 	if si.Admin() && s.upd != nil && s.alerts != nil && s.sys != nil {
 		us := s.upd.Status()
 		out["ip"] = clientIP(r)
@@ -331,7 +370,7 @@ type sessionRow struct {
 func (s *Server) userSessions(username, currentTH string) []sessionRow {
 	out := []sessionRow{}
 	for _, x := range s.st.Sessions() {
-		if x.Username != username {
+		if x.Username != username || x.Device != "" { // telefonlar ayrı listede
 			continue
 		}
 		out = append(out, sessionRow{x.TokenHash[:16], x.Username, x.IP, x.UA, x.CreatedAt, x.CreatedAt, x.LastSeen, x.TokenHash == currentTH})
@@ -374,6 +413,10 @@ func (s *Server) handleKillSessions(w http.ResponseWriter, r *http.Request) {
 
 // issueSession yeni bir oturum açar ve çerezini yazar.
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, username string) {
+	s.openSession(w, r, username, "", false)
+}
+
+func (s *Server) openSession(w http.ResponseWriter, r *http.Request, username, device string, admin bool) {
 	raw := make([]byte, 32)
 	rand.Read(raw)
 	token := hex.EncodeToString(raw)
@@ -387,7 +430,7 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, username s
 		uid = u.ID
 	}
 	s.st.AddSession(store.Session{TokenHash: hashToken(token), Username: username, UserID: uid, IP: clientIP(r), UA: ua,
-		CreatedAt: now, LastSeen: now, ExpiresAt: now + int64(sessionMax.Seconds())})
+		CreatedAt: now, LastSeen: now, ExpiresAt: now + int64(sessionMax.Seconds()), Device: device, DeviceAdmin: admin})
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: !s.cfg.Dev,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionMax.Seconds())})
 }

@@ -5,7 +5,7 @@ import {
   AlertCircle, ArrowDown, Ban, Check, CheckCheck, ChevronLeft, Clock, Copy, Download, FileText, Info, Link2, LoaderCircle,
   MoreHorizontal, Pencil, Reply, RotateCw, Trash2,
 } from 'lucide-react'
-import { bytes } from '../../lib/format'
+import { bytes, dateTime } from '../../lib/format'
 import {
   applyLocalDelete, chatApi, clockTime, dayKey, dayLabel, discardTemp, dismissUploads, errText, isOnline, loadAround, loadLatest,
   loadNewer, loadOlder, markRead, messageLink, plainPreview, retrySend, retryUpload, setActiveChat, typingText, useChatConnection,
@@ -507,6 +507,7 @@ function MessageRow({ m, first, last, me, group, avatar, highlight, receipt, upl
             )}
             <span className={cn('mt-0.5 flex items-center justify-end gap-1 text-[11px] leading-none tabular-nums', own ? 'text-primary-foreground/65' : 'text-muted-foreground')}>
               {m.editedAt && !m.deleted && <span>düzenlendi</span>}
+              {m.sentAt && !m.deleted && <span title="Telefonda internetsiz yazıldı, sonra ulaştı">yazıldı: {dayKey(m.sentAt) === dayKey(m.createdAt) ? clockTime(m.sentAt) : dateTime(m.sentAt)} · geldi:</span>}
               {sending ? <Clock size={11} aria-label="Gönderiliyor" /> : failed ? <AlertCircle size={11} aria-label="Gönderilemedi" /> : clockTime(m.createdAt)}
             </span>
           </div>

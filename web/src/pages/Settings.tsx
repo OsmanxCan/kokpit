@@ -26,7 +26,7 @@ interface TabDef { id: TabId; label: string; icon: typeof Send; desc: string; gr
 const tabs: TabDef[] = [
   { id: 'profil', label: 'Profil', icon: UserRound, desc: 'Adın, unvanın, iletişim bilgilerin ve profil fotoğrafın', group: 'kisisel' },
   { id: 'guvenlik', label: 'Güvenlik', icon: KeyRound, desc: 'Şifre, iki adımlı doğrulama ve açık oturumlar', group: 'kisisel' },
-  { id: 'cihaz', label: 'Bu cihaz', icon: Smartphone, desc: 'Uygulama olarak yükleme ve telefon bildirimleri', group: 'kisisel' },
+  { id: 'cihaz', label: 'Bu cihaz', icon: Smartphone, desc: 'Uygulama, bildirimler ve bağlı telefonlar', group: 'kisisel' },
   { id: 'kullanicilar', label: 'Kullanıcılar', icon: Users, desc: 'Panele erişebilen kişiler, davetler ve oturumlar', group: 'sistem' },
   { id: 'roller', label: 'Roller', icon: ShieldCheck, desc: 'Hangi rolün hangi uygulamada ne yapabileceği', group: 'sistem' },
   { id: 'calisma-alani', label: 'Çalışma alanı', icon: Database, desc: 'Ekip uygulamalarının verisini tutan veritabanı', group: 'sistem' },
@@ -37,6 +37,8 @@ const tabs: TabDef[] = [
   { id: 'cloudflare', label: 'Cloudflare', icon: Cloud, desc: 'İsteğe bağlı: IP engelleme ve saldırı modu için API token', group: 'sistem' },
   { id: 'dosyalar', label: 'Dosyalar ve terminal', icon: FolderOpen, desc: 'Dosya gezgininde açılabilen klasörler ve web terminali', group: 'sistem' },
 ]
+
+const phoneHidden: TabId[] = ['cloudflare', 'dosyalar']
 
 const groupLabel = { kisisel: 'Kişisel', sistem: 'Sistem' }
 
@@ -63,7 +65,8 @@ export function Settings() {
   const [params, setParams] = useSearchParams()
   const { me } = useMe()
   const admin = isAdmin(me)
-  const visible = tabs.filter((t) => admin || t.group === 'kisisel')
+  // Telefon uygulamasında Cloudflare ve sunucu dosyaları yok; sistem bölümleri ekran kilidiyle açılır
+  const visible = tabs.filter((t) => (admin && (!me.app || me.app.admin) && !(me.app && phoneHidden.includes(t.id))) || t.group === 'kisisel')
   const raw = params.get('sekme') ?? ''
   const wanted = aliases[raw] ?? (raw as TabId)
   const current = visible.find((t) => t.id === wanted) ?? visible[0]

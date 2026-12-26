@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ShieldAlert } from 'lucide-react'
-import { api, setUnauthorizedHandler, type Me } from './lib/api'
+import { api, setUnauthorizedHandler, type ApiError, type Me } from './lib/api'
+import { closeApp, inApp, openInApp, sessionExpired } from './lib/app'
 import { Layout } from './components/Layout'
 import { Button, Card, Loading, Toaster } from './components/ui'
 import { MeProvider, can, isAdmin, useMe } from './lib/me'
@@ -63,6 +64,12 @@ function NoAccess({ admin }: { admin?: boolean }) {
   )
 }
 
+// Uygulamanın içinde panelin ana ekranı yoktur: geri dönülünce ekran kapanır.
+function LeaveApp() {
+  useEffect(() => { closeApp() }, [])
+  return <Loading />
+}
+
 function AdminOnly({ children }: { children: ReactNode }) {
   const { me } = useMe()
   return isAdmin(me) ? <>{children}</> : <NoAccess admin />
@@ -86,7 +93,9 @@ function Shell() {
   const check = useCallback(async () => {
     try {
       setMe(await api.get<Me>('/api/auth/me'))
-    } catch {
+    } catch (e) {
+      // Uygulamanın içinde giriş ekranı yok; oturumu uygulama yeniler
+      if (inApp && (e as ApiError).status === 401) sessionExpired()
       setMe(null)
     }
   }, [])
@@ -97,7 +106,7 @@ function Shell() {
   }, [])
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setMe(null))
+    setUnauthorizedHandler(() => { if (inApp) sessionExpired(); else setMe(null) })
     check()
   }, [check])
 
@@ -112,10 +121,19 @@ function Shell() {
   const ctx = useMemo(() => me ? { me, reload: refresh, avatarVer, bumpAvatar: () => setAvatarVer(Date.now()) } : null, [me, refresh, avatarVer])
 
   // Davet sayfası herkese açık ve panel düzeninin dışında
+  if (inApp && me && !openInApp(loc.pathname)) return <LeaveApp />
   if (loc.pathname.startsWith('/davet/')) {
     return <Routes><Route path="/davet/:token" element={<Invite onDone={check} />} /></Routes>
   }
   if (me === undefined) return <Loading />
+  if (inApp && me === null) return (
+    <div className="grid min-h-svh place-items-center p-6 text-center">
+      <div>
+        <p className="text-sm text-muted-foreground">Sunucuya bağlanılamadı.</p>
+        <Button className="mt-4" variant="default" onClick={() => { setMe(undefined); check() }}>Yeniden dene</Button>
+      </div>
+    </div>
+  )
   if (me === null || !ctx) return <Login onDone={check} />
 
   return (

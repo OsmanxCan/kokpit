@@ -3,6 +3,16 @@
 Bu dosyadaki her `## [sürüm]` bölümü, GitHub Release notu olarak otomatik kullanılır.
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 
+## [1.4.0] - 2026-12-27
+
+### Eklendi
+- **Kokpit Mobil (deneme) için sunucu desteği.** Telefon şifre ve 2FA ile bir kez bağlanır, sonra sohbetler internet olmadan da sürer: internetsiz yazılan mesajı, interneti olan herhangi bir Kokpit Mobil kullanıcısının telefonu sunucuya getirir ve cevabı geri götürür. Aradaki telefon içeriği okuyamaz. Uygulama henüz yayımlanmadı; kaynağı `mobile/` klasöründe.
+- Ayarlar > Bu cihaz: hesaba bağlı telefonlar ve bağlantıyı kaldırma. Şifre veya 2FA değişince, hesap askıya alınınca ya da oturumlar kapatılınca telefonların bağlantısı da düşer.
+- **Kokpit Mobil içinden çalışma alanı, Sistem, Uptime, Dosya Feneri ve Ayarlar.** Panel ekranları uygulamanın içinde yeniden giriş istemeden açılır; yönetici ekranları telefonun ekran kilidini ister. Telefondan terminale, sunucu dosyalarına, firewall'a, deploy'a ve Cloudflare'e ulaşılamaz.
+- Görev, paylaşım ve sunucu uyarısı bildirimleri Kokpit Mobil'e de gider.
+- **Kokpit Mobil için deprem kayıtları.** Hesaba bağlı telefon varsa sunucu dakikada bir AFAD ve EMSC'ye sorar, 4,5 ve üstü depremleri telefonlara iletir. Yakın olup olmadığını telefon hesaplar; konum sunucuya gelmez. Bağlı telefon yoksa dışarıya istek yapılmaz. Bu bir erken uyarı değildir.
+- Sohbette, telefonda internetsiz yazılıp sonradan ulaşan mesajın ne zaman yazıldığı görünür.
+
 ## [1.3.2] - 2026-12-26
 
 ### Düzeltildi

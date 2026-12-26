@@ -79,6 +79,10 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &p) {
 		return
 	}
+	if sess(r).Device != "" && (p.FileRoots != nil || p.TerminalOff != nil) {
+		writeErr(w, 403, msgNotOnDevice)
+		return
+	}
 	var changed []string
 	// doğrulama
 	if p.Telegram != nil {

@@ -74,7 +74,7 @@ func rawDB(t *testing.T, in dbconn.Input) *sql.DB {
 // kokpitTables bütün Kokpit tabloları, bağımlılık sırasının tersiyle (önce
 // başka tabloya bağlı olanlar) silinebilecek sırada.
 var kokpitTables = []string{
-	"kokpit_chat_messages", "kokpit_chat_members", "kokpit_chats",
+	"kokpit_chat_yanki", "kokpit_chat_keys", "kokpit_chat_messages", "kokpit_chat_members", "kokpit_chats",
 	"kokpit_playlist_items", "kokpit_playlists", "kokpit_media_progress", "kokpit_album_shares", "kokpit_album_items", "kokpit_albums",
 	"kokpit_uploads", "kokpit_file_shares", "kokpit_files",
 	"kokpit_task_comments", "kokpit_task_checklist", "kokpit_task_labels", "kokpit_task_assignees",

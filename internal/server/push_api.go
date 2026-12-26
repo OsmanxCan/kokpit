@@ -97,10 +97,16 @@ func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 
 // PushUser kullanıcıya telefon bildirimi gönderir (arka planda; hata sessiz).
 func (s *Server) PushUser(user, title, body, link, tag string, urgent bool) {
-	if s.Push == nil || user == "" {
+	if user == "" {
 		return
 	}
 	if u, ok := s.st.UserByID(user); !ok || (u.Status != "" && u.Status != store.StatusActive) {
+		return
+	}
+	if s.Mobile != nil {
+		s.notices.add(user, notice{Title: title, Body: body, Link: link, Tag: tag, Urgent: urgent})
+	}
+	if s.Push == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -115,7 +121,7 @@ func (s *Server) PushNotify(user, kind, title, body, link string) {
 
 // PushAlert sunucu uyarısını yöneticilere gönderir (alerts.Engine.Push).
 func (s *Server) PushAlert(level, title, body string) {
-	if s.Push == nil {
+	if s.Push == nil && s.Mobile == nil {
 		return
 	}
 	for _, u := range s.st.Users() {

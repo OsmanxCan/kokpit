@@ -3,6 +3,22 @@
 Kokpit'in nereden geldiği ve nereye gittiği. Yayımlanan sürümlerin ayrıntıları [CHANGELOG.md](CHANGELOG.md)'de.
 Planlanan sürümlerin kapsamı onaylandıkça burada güncellenir. Her sürümün sonunda "Test listesi" maddeleri işaretlenir.
 
+## Şu anki durum
+
+Üzerinde çalışılan: **2.0, Kokpit Mobil** (ayrıntısı aşağıda, "2.0" başlığında).
+
+| Aşama | Ne | Durum |
+|---|---|---|
+| A | Bluetooth ile internetsiz mesajlaşma | Kod hazır, telefon testi bekliyor |
+| B | Yankı: şifreleme, kişiler, gruplar, sunucusuz kullanım | Kod hazır, telefon testi bekliyor |
+| C | Sunucu bağlantısı: cihaz kaydı, eşitleme, köprü | Kod hazır, telefon testi bekliyor |
+| D | Acil durum: iyiyim / yardım, enkaz modu, sarsıntı teyidi, AFAD | Kod hazır, telefon testi bekliyor |
+| E | Çalışma alanı, yönetici ekranları, Ayarlar | Kod hazır, telefon testi bekliyor |
+| F | Sinyal haritası, bina yoklaması, APK paylaşma | Sırada |
+| G | Yayın: Google Play, GitHub, iPhone | Bekliyor |
+
+Telefon testi ayrıca bekleyenler: 1.2 (PWA) ve 1.3 (Dosya Feneri).
+
 ## Genel yön
 
 Kokpit iki parçadan oluşacak:
@@ -262,15 +278,187 @@ Sunucuda ne, nerede, ne kadar yer kaplıyor? Sadece yöneticiye açık bir sunuc
 - Dosya adları ve boyutları gösterilir, içerikleri açılmaz.
 
 ### Test listesi
-- [ ] Kök diskin taranması; Fener'deki toplamın `df` ile yakın çıkması
+- [x] Kök diskin taranması; Fener'deki toplamın `df` ile yakın çıkması
 - [ ] Klasörlere inip çıkma, kutu haritası (bilgisayar ve telefon)
 - [ ] En büyük dosyalar ve türler
-- [ ] Temizlik önerileri (journal, apt, eski loglar) ve kazanılan alan
+- [x] Temizlik önerileri (journal, apt, eski loglar) ve kazanılan alan
 - [ ] İzinli klasörde silme; izinsiz yerde silme düğmesinin çıkmaması
 
-## 1.4: Masaüstünde pencere modu (isteğe bağlı)
+## İleride: Masaüstünde pencere modu (isteğe bağlı)
 
 İki uygulamayı yan yana açmak (örneğin Sohbet ve Görevler); telefon tam ekran kalır.
+
+## 2.0: Kokpit Mobil (Flutter + Kotlin) ve internetsiz haberleşme
+
+Kokpit'in telefon uygulaması. İnternet varken sunucuyla, yokken yakındaki telefonlarla (Bluetooth) çalışır. Aynı depoda, `mobile/` klasöründe. Önce Android; mesaj biçimi ve şifreleme iPhone ile ortak olacak şekilde baştan ayrı tutulur (Bluetooth katmanı Android'de Kotlin, iPhone'da Swift). İnternetsiz bölümün çalışma adı: **Yankı**.
+
+### İki kullanım
+- **Sunuculu:** kullanıcı kendi Kokpit sunucusunu ekler. Çalışma alanı, sohbet ve rolüne göre ayarlar. İnternetsiz yazılanlar bağlantı gelince sunucuyla eşitlenir.
+- **Sunucusuz:** hesap yok. Sadece internetsiz sohbet ve acil durum. Bu telefonlar da başkalarının mesajlarını şifreli olarak taşır.
+
+### Ekranlar
+- Herkes: Yankı (internetsiz sohbet), Acil durum.
+- Sunuculu: çalışma alanı uygulamaları (role göre).
+- Yönetici: Sistem, Uptime, Dosya Feneri.
+- Ayarlar: role göre hepsi; **Cloudflare** ile **Dosyalar ve terminal** hariç.
+
+### Giriş ve 2FA
+- 2FA zorunluluğu sunucu hesabı için kalır, ama cihaz başına **bir kez**: ilk eklemede şifre + 2FA. Cihaz kendi anahtarını üretir (Android Keystore), sunucu onu "kayıtlı cihaz" olarak tanır.
+- Kayıtlı cihaz Ayarlar'dan tek tek iptal edilebilir. Web oturumu kuralları (2 saat / 12 saat) değişmez; uygulama ayrı, uzun ömürlü ve iptal edilebilir bir cihaz oturumu kullanır.
+- Yönetici ekranları telefonun parmak izi / ekran kilidiyle ayrıca açılır.
+- Acil durum ve internetsiz sohbet sunucu girişi **istemez**; oturum düşmüş olsa da çalışır. Yeni kuran biri hesap açmadan kullanabilir.
+
+### Mesajların yolu
+- Her mesajın benzersiz kimliği, gönderenin imzası ve gönderilme zamanı vardır. Aynı mesaj iki kez yayılmaz, sunucuya iki kez kaydedilmez.
+- Sabit sekme sınırı yok; döngü kimlikle, birikme süre ve kota ile önlenir. Taşınan (başkasına ait) mesajlar 72 saat sonra silinir. Kullanıcının **kendi** sohbetleri telefonda kalır.
+- **Köprü:** interneti olan telefon, internetsiz telefonun mesajını sunucuya iletir; cevabı da geri taşır. Köprü telefon içeriği okuyamaz ve değiştiremez.
+- Sunucu imzayı ve sohbet üyeliğini kontrol eder. Üyelikten çıkarılmış veya iptal edilmiş cihazın mesajı kabul edilmez.
+- Öncelik: yardım çağrısı, "iyiyim", sohbet. Fotoğraf ve dosya Bluetooth'tan gitmez, internet gelince yüklenir.
+
+### Acil durum
+- Tetikleme: elle, yakındaki birkaç telefonun aynı anda sarsılması veya (internet varken) AFAD verisi. Erken uyarı sözü verilmez.
+- "İyiyim / Yardım lazım" ekranı; son konum, pil ve hareket bilgisi sadece izin verilen kişilere.
+- Enkaz modu: düşük pilde sürekli sinyal, düdük sesi, ritmik vuruşla yardım çağrısı.
+- Geçen telefonların sinyal kayıtlarından "burada biri var" haritası.
+- Gönüllü bina yoklaması.
+- Uygulama 112'nin yerine geçmez; bu ekranda açıkça yazar.
+
+### Uygulamayı internetsiz paylaşma (Android)
+- Uygulama kendi APK'sini paylaşır: sistemin yakındaki cihazlara paylaşımı veya telefonun açtığı Wi-Fi ağı + karekod.
+- Google Play sürümü parçalı kurulduğu için paylaşılacak tek parça APK ayrıca hazırlanmalı.
+
+### Sunucuda gerekenler
+- Kayıtlı cihazlar: ekleme, listeleme, iptal.
+- Sohbet mesajına istemci kimliği (tekil), telefondaki gönderilme zamanı ve "Yankı ile geldi" bilgisi; toplu eşitleme uç noktası (normal gönderme hız sınırından ayrı kotayla).
+- Köprüden gelen imzalı mesajlar ve köprüye verilecek bekleyen cevaplar.
+- Android bildirimleri.
+
+### Aşamalar
+- [ ] **A. Bluetooth denemesi:** iki Android telefon uçak modunda mesajlaşır; ekran kapalıyken de alır. Çalışmazsa tasarım değişir, bu yüzden ilk iş bu. (Kod yazıldı, telefon testi bekliyor; aşağıda.)
+- [ ] **B. Yankı:** üç telefonla aktarma, taşıma, şifreleme, kalıcı sohbet, sunucusuz kullanım. (Kod yazıldı, telefon testi bekliyor; aşağıda.)
+- [ ] **C. Sunucu bağlantısı:** cihaz kaydı, sohbet, eşitleme, köprü. (Kod yazıldı, telefon testi bekliyor; aşağıda.)
+- [ ] **D. Acil durum:** iyiyim / yardım, enkaz modu, sarsıntı teyidi, AFAD. (Kod yazıldı, telefon testi bekliyor; aşağıda.)
+- [ ] **E. Çalışma alanı, yönetici ekranları ve Ayarlar.** (Kod yazıldı, telefon testi bekliyor; aşağıda.)
+- [ ] **F. Sinyal haritası, bina yoklaması, APK paylaşma**
+- [ ] **G. Yayın:** Google Play kapalı test, GitHub'da APK; ardından iPhone (TestFlight)
+
+### A aşaması: kararlar
+- **Hedef:** Android 7.0 (API 24) ve üstü bütün telefonlar. Marka ayrımı yok; arka planda uygulama kapatan telefonlar için pil izni ekranı var.
+- **Ağın çekirdeği Kotlin'de**, Flutter'da değil: uygulama kapalıyken de çalışması gerekiyor. Flutter sadece ekranları çizer. iPhone'da aynı kurallar Swift ile yazılır; ortak tanım [mobile/PROTOKOL.md](mobile/PROTOKOL.md).
+- **Bağlantı:** her telefon hem yayın yapar hem tarar. Karşılaşan iki telefon birbirine hangi mesajlara sahip olduğunu söyler, eksikler gönderilir. Bu yüzden kesintisiz zincir gerekmez, mesaj cepte taşınır.
+- **Arka plan:** kalıcı bildirimli ön plan servisi, 10 dakikada bir uyandırma, telefon yeniden başlayınca kendiliğinden açılma.
+- Dış paket yok (Flutter tarafında da).
+
+### A aşaması: test listesi
+- [ ] İki telefon uçak modunda, Bluetooth açık: mesaj iki yönde gidiyor
+- [ ] Alıcının ekranı 10 dakika kapalıyken mesaj ve bildirim geliyor
+- [ ] Uygulama son uygulamalardan kapatılınca hâlâ alıyor
+- [ ] Uzaklaşıp geri dönünce yazılanlar kendiliğinden geliyor
+- [ ] Üç telefon: birbirini görmeyen ikisi arasında ortadaki taşıyor
+- [ ] Bir gece açık kalınca pil tüketimi
+
+### B aşaması: kararlar
+- **Açık oda:** yakındaki herkes okur, imzalıdır ama şifreli değildir. Afette tanımadığın birine seslenebilmek için var.
+- **Özel sohbet ve grup:** uçtan uca şifreli. Taşıyan telefon ne içeriği ne de kimden kime olduğunu görür. Taşıyıcının gördüğü: zaman, boyut, tür (açık, özel, grup) ve öncelik.
+- **Şifreleme telefonun kendi altyapısıyla** (P-256, AES-256-GCM); Android 7'den itibaren, iPhone'da ve sunucudaki Go'da ayrıca paket gerektirmeden var. Kotlin kodu, Python'la yazılmış bağımsız bir sürümle karşılıklı doğrulandı ([mobile/vektorler.json](mobile/vektorler.json)).
+- **Kişi ekleme:** açık odadaki mesajdan veya kodla. Tanınmayan biri yazarsa "istek" olur; kabul edilene kadar ona mesajının ulaştığı bile söylenmez. Yan yana karşılaştırılan 30 haneli güvenlik kodu, araya girilmediğini doğrular.
+- **Bluetooth kapalıyken de yazılır:** mesaj "yolda" kalır, ilk karşılaşmada gider. Özel sohbette "ulaştı" bilgisi gelir.
+- Telefon başkaları için en çok 5000 mesaj taşır; dolunca en eski sohbetler bırakılır, yardım çağrıları en son.
+
+Bilinen sınırlar:
+- Bir telefonun anahtarı ele geçirilirse, o telefona daha önce gönderilip kaydedilmiş özel mesajlar çözülebilir (ileri gizlilik yok). Bağlantısız çalışmanın bedeli; ileride yenilenen anahtarlarla azaltılabilir.
+- Gruptan üye çıkarma yok; gerekirse yeni grup kurulur. Yeni eklenen üye, telefonunun taşıdığı son üç günün grup mesajlarını okuyabilir.
+- Uygulama silinirse anahtar da gider; kişi yeniden eklenir. Sunuculu kullanımda C'de çözülecek.
+- Karekodla kişi ekleme yok; kamera gerektirdiği için E'ye bırakıldı.
+
+### B aşaması: test listesi
+- [ ] Açık odadan kişi ekleme, isteği kabul etme, özel mesaj ve "ulaştı" bilgisi
+- [ ] Üçüncü telefon aradayken özel mesaj geçiyor, üçüncüde görünmüyor
+- [ ] Grup kurma, üye ekleme, grup mesajı
+- [ ] Bluetooth kapalıyken yazılan mesaj sonra gidiyor
+- [ ] Engellenen kişinin mesajları görünmüyor
+- [ ] Uygulama kapatılıp açılınca ve telefon yeniden başlayınca sohbetler duruyor
+
+### C aşaması: kararlar
+- **Tek anahtarlı sohbet:** her Kokpit sohbetinin sunucuda üretilen bir Yankı anahtarı vardır, üyelerin telefonlarına verilir. Aynı mesaj internetten de Bluetooth'tan da gelse kimliği aynıdır, bir kez görünür.
+- **Köprü:** hesabı olan her telefon, taşıdığı grup paketlerini sunucuya bırakır; kendi sohbeti olmasına gerek yok. Sunucu getirene değil imzaya bakar. Sunucu da internetsiz kalmış üyelere gidecek mesajları şifreli paket olarak köprülere verir.
+- **Üye ayrılınca** sohbetin anahtarı değişir. Eski anahtarla yazılmış mesaj 30 gün daha kabul edilir.
+- **Telefonun yetkisi dardır:** cihaz anahtarı sadece uygulamada olan bölümlere ulaşır (liste E aşamasında); yönetici hesabı olsa bile terminal, sunucu dosyaları, firewall, deploy ve Cloudflare kapalıdır.
+- Şifre veya 2FA değişince, hesap askıya alınınca ya da "oturumları kapat" denince telefonların bağlantısı düşer. Kayıtlı telefonlar: Ayarlar > Bu cihaz.
+- Web'de sonradan gelen mesajda ne zaman yazıldığı görünür.
+- Çalışma alanı veritabanı şema 7 (`kokpit_chat_yanki`, `kokpit_chat_keys`).
+
+Bilinen sınırlar:
+- Kokpit sohbetleri uçtan uca şifreli **değildir**: sunucu okuyabilir (web'de de öyle). Aradaki telefonlar okuyamaz.
+- Panelin önünde Cloudflare Access varsa uygulama bağlanamaz; `/api/mobile/` için Access'te istisna gerekir.
+- Sadece https adres kabul edilir.
+- Dosyalar telefonda gösterilmez, sayısı yazılır. Telefondan yeni Kokpit sohbeti açma E'de.
+- Hiç hesabı olmayan telefon mesajı taşır ama sunucuya kendisi bırakamaz; hesabı olan bir telefona rastlaması gerekir.
+
+### C aşaması: test listesi
+- [ ] Telefonu sunucuya bağlama (şifre + 2FA), mevcut sohbetlerin gelmesi
+- [ ] Telefondan yazılanın web'de, web'den yazılanın telefonda görünmesi
+- [ ] İnterneti kapalı telefondan yazılan mesajın, internetli üçüncü telefon üzerinden web'e ulaşması ve cevabın dönmesi
+- [ ] İnternet gelince mesajların çift görünmemesi
+- [ ] Panelden telefonu kaldırınca bağlantının düşmesi
+
+### D aşaması: kararlar
+- **Hesap ve internet gerekmez.** Yardım çağrısı Bluetooth'la yayılır; internet veya internetli bir köprü varsa Kokpit sohbetlerine de düşer (web'de normal mesaj olarak görünür).
+- **Soru üç yoldan gelir:** kullanıcının kendisi, çevredeki en az 3 telefonun 12 saniye içinde sarsılması, sunucudan gelen deprem kaydı. İki telefon sarsılırsa sadece sessiz bir bildirim çıkar. Tek telefon hiçbir zaman karar vermez.
+- **Sarsıntı** sadece telefon şarjdayken ve hareketsizken dinlenir (pil). Telefon çalarken sayılmaz.
+- **Deprem kaydı:** sunucu, kayıtlı telefon varsa dakikada bir AFAD ve EMSC'ye sorar. Telefon uzaklığı kendi hesaplar; **konum sunucuya bunun için gönderilmez**. Yaklaşık yarıçap: 5,0 için 30 km, 6,0 için 100 km, 7,0 için 300 km. İki saatten eski deprem için sorulmaz.
+- **Cevap verilmezse:** 3 dakika yüksek sesle çalar, sonra enkaz modu başlar: Bluetooth'ta yardım işareti, 10 dakikada bir düdük, üç vuruş + ara + üç vuruşla yardım çağrısı. "Cevap vermedi" haberi **sadece kullanıcı önceden izin verdiyse** gider.
+- **Kime gider:** bütün kişiler, gruplar ve Kokpit sohbetleri; tek tek kapatılabilir. Yardım çağrısı ayrıca yakındaki yabancılara şifresiz gider (kapatılabilir). "İyiyim" yabancılara gitmez; önceden yardım istendiyse bittiği onlara da bildirilir.
+- **Tekrar:** ilk 3 saat yarım saatte bir, sonra 3 saatte bir; konum belli olunca veya çok iyileşince hemen.
+- **Arama ekranı:** kişinin uzaklığı, yönü, haritası, telefonunun sinyal gücü ("yaklaşıyorsun") ve telefonuna düdük çaldırma. Düdük isteğine sadece yardım işareti veren telefon uyar.
+- **Kilit ekranı:** soru kilidin üstünde açılır; kilitliyken sohbetler görünmez.
+- **Pil:** %30 altında vuruş dinlenmez, %15 altında sadece seyrek işaret verilir.
+- **Tatbikat:** aynı ekran ve ses, kimseye haber gitmez.
+- Google servisleri kullanılmaz; konum Android'in kendisinden alınır.
+
+Bilinen sınırlar:
+- **Erken uyarı değildir ve 112'nin yerini tutmaz.** AFAD kaydı depremden dakikalar sonra yayımlanır.
+- AFAD kayıtlarının saat dilimi belgede yazmıyor; ilerideki bir saatle gelirse Türkiye saati sayılıyor. Gerçek kayıtla kontrol edilmeli.
+- Sarsıntı ve vuruş eşikleri hesapla üretilmiş verilerle sınandı; gerçek telefonda ayar gerekebilir.
+- Bluetooth sinyali yön göstermez; enkaz altında menzil birkaç metreye düşebilir.
+- Telefon yeniden başlayıp uygulama hiç açılmadıysa Android konumu vermeyebilir; o zaman son bilinen konum kullanılır.
+- Android 14 ve üstünde kilit ekranında açılma izni ayrıca istenebilir (Depreme hazırlık ekranında).
+- Üç telefonu elinde tutan kötü niyetli biri yakındakilere yanlış soru sordurabilir. Yayılmaz: sarsıntı haberi sadece komşuya gider.
+
+### D aşaması: test listesi
+- [ ] Tatbikat: ekran kilitliyken yüksek sesle çalıyor ve kilidin üstünde açılıyor; kimseye haber gitmiyor
+- [ ] "İyiyim" ve "Yardım lazım" ikinci telefona geliyor, yardım çağrısı sessizdeyken bile çalıyor
+- [ ] Arama ekranında uzaklaşınca ve yaklaşınca sinyal değişiyor; "Düdük çaldır" çalışıyor
+- [ ] Tatbikatta üç vuruş + ara + üç vuruş yardım çağrısına dönüşüyor
+- [ ] Şarjdaki üç telefonun durduğu masa sallanınca soru geliyor
+- [ ] Sunucuya bağlı telefonda günlükte deprem verisi hatası yok (panelin loglarında "deprem verisi alınamıyor" yazmamalı)
+- [ ] Yardım işareti verirken bir gecelik pil tüketimi
+
+### E aşaması: kararlar
+- **Ana ekran:** sunucusu olan kullanıcıda iki bölüm: Kokpit (uygulamalar) ve Yankı ile acil durum. Sunucusuz kullanımda sadece Yankı.
+- **Sistem ve Uptime Flutter'da.** Çalışma alanı uygulamaları, Dosya Feneri ve Ayarlar, panelin kendi ekranları olarak uygulamanın içinde açılır (WebView). Aynı ekranı iki kez yazıp ayrı ayrı bakımını yapmamak için; panele eklenen yenilik uygulamaya da kendiliğinden gelir.
+- **Yeniden giriş yok:** her ekran açılışında kayıtlı telefon sunucudan kısa ömürlü bir oturum alır, düşerse kendisi yeniler. Telefonun kaydı silinince açık ekran da kapanır.
+- **Yönetici kilidi:** Sistem, Uptime, Dosya Feneri ve yöneticinin Ayarlar'ı telefonun ekran kilidiyle açılır, 5 dakika kullanılmayınca yeniden sorulur. Kilit açılmadan alınan oturumla sunucu da yönetici isteklerini reddeder. Ekran kilidi olmayan telefonda bu ekranlar açılmaz.
+- **Telefona kapalı bölümler sunucuda da kapalı:** terminal, sunucu dosyaları, projeler, siteler, deploy, firewall, güvenlik, işlem kayıtları, güncelleme, Cloudflare. Klasör izinleri ve terminal ayarı telefondan değiştirilemez.
+- **Bildirimler:** görev, paylaşım ve sunucu uyarıları eşitlemeyle gelir, dokununca ilgili ekran açılır. Google bildirim servisi kullanılmaz.
+- Dosya yükleme, indirme, tam ekran video uygulamanın içinde çalışır; dış bağlantılar tarayıcıda açılır.
+
+Bilinen sınırlar:
+- Bildirimler için Yankı'nın açık olması gerekir (arka plan servisi odur). Uygulama kapalıyken biriken bildirimler sunucuda en çok 24 saat ve bellekte durur; sunucu yeniden başlarsa telefona gitmez, panelde görünür.
+- Uygulama arka plana geçince panel ekranı durur: müzik arka planda çalmaz, büyük yükleme yarıda kalabilir.
+- Telefonun paylaş menüsünde Kokpit yok (PWA'da var); karekodla kişi ekleme de sonraya kaldı.
+- Şifresini uygulamadan değiştiren kullanıcının bütün telefonları gibi o telefonu da düşer, yeniden bağlanması gerekir.
+
+### E aşaması: test listesi
+- [ ] Ana ekranda sadece rolün izin verdiği uygulamalar görünüyor ve hepsi açılıyor, giriş sormuyor
+- [ ] Geri tuşu ve sol üstteki ok ana ekrana dönüyor; klavye yazı alanını kapatmıyor
+- [ ] Galeri ve Dosyalarım'da yükleme; dosya, PDF ve veritabanı dışa aktarımı indirme
+- [ ] Sistem, Uptime, Dosya Feneri ve Ayarlar parmak izi veya desen istiyor
+- [ ] Görev atanınca ve bir site çökünce bildirim geliyor, dokununca ilgili ekran açılıyor
+- [ ] Panelden telefonu kaldırınca açık ekran kapanıyor
+- [ ] Ekran döndürme, koyu ve açık tema
+
+Gelecek sürümler: LoRa (Meshtastic benzeri cihazlarla uzun mesafe).
 
 ## Yayımlanan sürümler
 
@@ -283,6 +471,11 @@ Sunucuda ne, nerede, ne kadar yer kaplıyor? Sadece yöneticiye açık bir sunuc
 | **0.3.0** | Uptime izleme, Firewall sayfası (otomatik geri almalı), saldırı haritası, dosya gezgini, web terminali, tek tıkla deploy (otomatik geri almalı), Telegram komutları |
 | **0.4.0** | Port tarama tespiti, dinleyen portlar, web saldırıları ve sızan dosya tespiti, Nginx gerçek IP ayarı, isteğe bağlı Cloudflare entegrasyonu, log kuralları, OIDC izleme, yeni site sihirbazı |
 | **0.4.1** | Site sihirbazı tünel yeniden başlarken bağlantı kopsa da sonucu bekliyor; "Hangi projeler destekleniyor?" bilgi kutusu |
+| **1.2.0** | Veritabanları, kullanıcılar ve roller, çalışma alanı uygulamaları (Notlar, Görevler, Dosyalar, Kod, Galeri, Medya), Sohbet, umbrelOS benzeri ana ekran, telefon uygulaması (PWA) ve bildirimler |
+| **1.3.0** | Dosya Feneri: diskte ne, nerede, ne kadar yer kaplıyor; temizlik önerileri |
+| **1.3.1** | Port tarama tespiti artık diske log yazmıyor (NFLOG); eski kural kendiliğinden kalkıyor |
+| **1.3.2** | Dosya Feneri disk doluluğunu `df` ile aynı hesaplıyor |
+| **1.4.0** | Kokpit Mobil (deneme) için sunucu desteği: telefon kaydı, eşitleme ve köprü, uygulama içi ekranlar, bildirimler, deprem kayıtları |
 
 ## Bilinen eksikler
 

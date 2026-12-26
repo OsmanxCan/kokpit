@@ -23,7 +23,7 @@ export interface ReplyRef { id: number; author: string; authorName: string; body
 
 export interface Message {
   id: number; chatId: number; author: string; authorName: string; kind: 'text' | 'system'; body: string
-  replyTo?: ReplyRef | null; createdAt: number; editedAt?: number | null; deleted: boolean
+  replyTo?: ReplyRef | null; createdAt: number; editedAt?: number | null; sentAt?: number | null; deleted: boolean
   attachments: ChatAttachment[] | null; mentions: string[] | null
   // Sadece istemcide: henüz gönderilmemiş (iyimser) mesaj
   local?: LocalInfo

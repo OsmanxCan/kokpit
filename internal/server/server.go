@@ -25,10 +25,12 @@ import (
 	"github.com/OsmanxCan/kokpit/internal/fener"
 	"github.com/OsmanxCan/kokpit/internal/geoip"
 	"github.com/OsmanxCan/kokpit/internal/logrules"
+	"github.com/OsmanxCan/kokpit/internal/mobile"
 	"github.com/OsmanxCan/kokpit/internal/myfiles"
 	"github.com/OsmanxCan/kokpit/internal/nginx"
 	"github.com/OsmanxCan/kokpit/internal/ports"
 	"github.com/OsmanxCan/kokpit/internal/portscan"
+	"github.com/OsmanxCan/kokpit/internal/quake"
 	"github.com/OsmanxCan/kokpit/internal/roles"
 	"github.com/OsmanxCan/kokpit/internal/security"
 	"github.com/OsmanxCan/kokpit/internal/services"
@@ -81,6 +83,12 @@ type Server struct {
 	Chat *chat.Service
 	// Push telefon bildirimleri (nil olabilir; push_api.go).
 	Push *webpush.Service
+	// Mobile Kokpit Mobil'in kayıtlı cihazları (nil: kapalı).
+	Mobile *mobile.Registry
+	// Quakes son depremler, telefon uygulaması için (nil: kapalı).
+	Quakes *quake.Watcher
+	// notices telefon uygulamasına gidecek bildirimler.
+	notices noticeBox
 	// Fener Dosya Feneri taraması (fener_api.go); FenerEnv dış komutlar (testte değiştirilir).
 	Fener    *fener.Manager
 	FenerEnv fener.Env
@@ -144,6 +152,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/me/profile", a(s.handleMeProfile))
 	mux.HandleFunc("PUT /api/me/desktop", a(s.handleMeDesktop))
 	s.pushRoutes(mux, a)
+	s.mobileRoutes(mux, a)
 	mux.HandleFunc("GET /api/me/wallpaper", a(s.handleMeWallpaper))
 	mux.HandleFunc("POST /api/me/wallpaper", a(s.handleMeWallpaperUpload))
 	mux.HandleFunc("DELETE /api/me/wallpaper", a(s.handleMeWallpaperDelete))
@@ -415,7 +424,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 // ---------- sistem ----------
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"latest": s.sys.Latest(), "ring": s.sys.Ring()})
+	out := map[string]any{"latest": s.sys.Latest()}
+	if r.URL.Query().Get("ring") != "0" { // telefon grafiği özet geçmişten çizer
+		out["ring"] = s.sys.Ring()
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {

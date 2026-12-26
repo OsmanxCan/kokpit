@@ -1,10 +1,19 @@
 // Ayarlar → Kişisel → Bu cihaz: uygulama olarak yükleme ve telefon bildirimleri (1.2).
 import { useEffect, useState } from 'react'
-import { BellOff, BellRing, Download, PlusSquare, Share } from 'lucide-react'
+import { BellOff, BellRing, Download, PlusSquare, Share, Smartphone, Trash2 } from 'lucide-react'
 import { disablePush, enablePush, isIOS, isStandalone, promptInstall, pushState, testPush, useCanInstall, type PushState } from '../../lib/pwa'
-import { Alert, Button, Card, CardContent, CardHeader, Tag, toast } from '../../components/ui'
+import { api } from '../../lib/api'
+import { inApp } from '../../lib/app'
+import { ago } from '../../lib/format'
+import { usePoll } from '../../lib/hooks'
+import { Alert, Button, Card, CardContent, CardHeader, ConfirmButton, Tag, toast } from '../../components/ui'
 
 export function DeviceTab() {
+  // Uygulamanın içinde yükleme ve tarayıcı bildirimi anlamsız; bildirimleri uygulama kendisi gösterir
+  return inApp ? <Phones /> : <BrowserDevice />
+}
+
+function BrowserDevice() {
   const canInstall = useCanInstall()
   const [st, setSt] = useState<PushState | null>(null)
   const [busy, setBusy] = useState('')
@@ -69,6 +78,39 @@ export function DeviceTab() {
           )}
         </CardContent>
       </Card>
+
+      <Phones />
     </div>
+  )
+}
+
+interface Phone { id: string; name: string; ip: string; createdAt: number; lastSeen: number; current: boolean }
+
+// Kokpit Mobil ile hesaba bağlanmış telefonlar (2.0)
+function Phones() {
+  const { data, reload } = usePoll<Phone[]>('/api/mobile/devices', 0)
+  async function remove(id: string) {
+    try { await api.del('/api/mobile/devices/' + id); toast.ok('Telefonun bağlantısı kaldırıldı'); reload() } catch (e) { toast.err((e as Error).message) }
+  }
+  if (!data?.length) return null
+  return (
+    <Card>
+      <CardHeader title="Bağlı telefonlar"
+        description="Kokpit Mobil ile hesabına bağlanmış telefonlar. Kaybolan telefonu kaldırırsan sunucuya bir daha bağlanamaz. Şifreni veya 2FA'nı değiştirince hepsinin bağlantısı düşer." />
+      <CardContent>
+        <ul className="divide-y">
+          {data.map((d) => (
+            <li key={d.id} className="flex items-center gap-3 py-2">
+              <Smartphone size={16} className="shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">{d.name}{inApp && d.current && ' (bu telefon)'}</div>
+                <div className="text-xs text-muted-foreground">{ago(d.lastSeen)} görüldü{d.ip && ` · ${d.ip}`}</div>
+              </div>
+              {!inApp && <ConfirmButton variant="ghost" size="icon" confirmText="Kaldır" onConfirm={() => remove(d.id)} aria-label={`${d.name}: bağlantıyı kaldır`}><Trash2 size={15} /></ConfirmButton>}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   )
 }

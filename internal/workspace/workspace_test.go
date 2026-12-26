@@ -22,8 +22,8 @@ func TestMigrationsValid(t *testing.T) {
 	if err := validate(migrations); err != nil {
 		t.Fatal(err)
 	}
-	if Latest() != 6 {
-		t.Fatalf("Latest=%d (1.0: 6 beklenir)", Latest())
+	if Latest() != 7 {
+		t.Fatalf("Latest=%d (2.0: 7 beklenir)", Latest())
 	}
 	if Latest() != len(migrations) || Latest() < 1 {
 		t.Fatalf("Latest=%d len=%d", Latest(), len(migrations))

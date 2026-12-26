@@ -32,6 +32,7 @@ var publicRoutes = map[string]bool{
 	"GET /api/invite/{token}":           true,
 	"POST /api/invite/{token}/start":    true,
 	"POST /api/invite/{token}/complete": true,
+	"POST /api/mobile/enroll":           true, // şifre + 2FA'yı kendisi ister
 }
 
 // Her aktif kullanıcıya açık rotalar (kendi hesabı, ortak bilgiler).
@@ -44,6 +45,10 @@ var memberRoutes = map[string]bool{
 	"PUT /api/me/profile":                 true,
 	"PUT /api/me/desktop":                 true,
 	"GET /api/push":                       true,
+	"GET /api/mobile/devices":             true,
+	"DELETE /api/mobile/devices/{id}":     true,
+	"POST /api/mobile/sync":               true, // sadece kayıtlı cihaz
+	"POST /api/mobile/session":            true, // sadece kayıtlı cihaz
 	"POST /api/push/subscriptions":        true,
 	"POST /api/push/unsubscribe":          true,
 	"POST /api/push/test":                 true,

@@ -13,6 +13,7 @@ import { appAllowed, appOrder, useDesktop, wallpaperCSS, type AppKey } from '../
 import { useUnread } from '../lib/chat'
 import { cn, Menu, MenuItem } from './ui'
 import { promptInstall, setBadge, useCanInstall } from '../lib/pwa'
+import { closeApp, inApp } from '../lib/app'
 import { Avatar } from './people'
 import { NotificationBell } from './Notifications'
 import { useChatEnabled } from './chat/ChatRuntime'
@@ -261,7 +262,7 @@ function AppWindow({ app, children }: { app: AppKey; children: ReactNode }) {
       className="pencere pencere-gir inset-0 z-20 flex flex-col overflow-hidden text-foreground md:inset-x-3 md:bottom-[5.75rem] md:top-3 md:rounded-[20px] md:border md:border-white/15 md:shadow-[0_30px_80px_-20px_rgb(0_0_0/0.55)] lg:inset-x-6">
       <header className="shrink-0 border-b pt-[env(safe-area-inset-top)] md:pt-0">
         <div className="flex h-13 items-center gap-2 px-2 md:px-3">
-          <Link to="/" aria-label="Ana ekrana dön" className="grid size-9 place-items-center rounded-md hover:bg-accent md:hidden"><ChevronLeft size={20} /></Link>
+          <Link to="/" aria-label="Ana ekrana dön" onClick={(e) => { if (inApp) { e.preventDefault(); closeApp() } }} className="grid size-9 place-items-center rounded-md hover:bg-accent md:hidden"><ChevronLeft size={20} /></Link>
           <AppIcon app={def} className="hidden size-7 rounded-lg md:grid" />
           {server ? (
             <>
@@ -334,8 +335,8 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
           <main className="flex flex-1 flex-col px-4 pb-40 pt-6 lg:px-6">{children}</main>
         </div>
       )}
-      <Dock active={app} hiddenOnMobile={!!app} onSearch={() => setDlg('search')} />
-      <Spotlight open={dlg === 'search'} onClose={() => setDlg('')} />
+      {!inApp && <Dock active={app} hiddenOnMobile={!!app} onSearch={() => setDlg('search')} />}
+      {!inApp && <Spotlight open={dlg === 'search'} onClose={() => setDlg('')} />}
       <WallpaperDialog open={dlg === 'wallpaper'} onClose={() => setDlg('')} />
       <WidgetsDialog open={dlg === 'widgets'} onClose={() => setDlg('')} />
     </Shell.Provider>

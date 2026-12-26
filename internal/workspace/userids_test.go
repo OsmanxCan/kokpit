@@ -152,7 +152,7 @@ func runMigration6(t *testing.T, in dbconn.Input) {
 	}
 
 	dir := func() map[string]string { return map[string]string{"ali": m6Ali, "veli": m6Veli} }
-	if v, err := migrate(ctx, raw, pg, migrations, time.Now, dir); err != nil || v != 6 {
+	if v, err := migrate(ctx, raw, pg, migrations, time.Now, dir); err != nil || v != Latest() {
 		t.Fatalf("migration 6: %d %v", v, err)
 	}
 	want := []string{"silinmis:eski", m6Ali, m6Veli}
@@ -226,7 +226,7 @@ func runMigration6(t *testing.T, in dbconn.Input) {
 	if err := raw.QueryRowContext(ctx, rebind("SELECT COUNT(*) FROM kokpit_notes WHERE owner = ? OR owner = ?", pg), "eski", "u_cccccccccccccccccccc").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("eski kullanıcının notları eşleşti: %d %v", n, err)
 	}
-	if v, err := migrate(ctx, raw, pg, migrations, time.Now, dir); err != nil || v != 6 {
+	if v, err := migrate(ctx, raw, pg, migrations, time.Now, dir); err != nil || v != Latest() {
 		t.Fatalf("ikinci migrate: %d %v", v, err)
 	}
 	_ = chatID

@@ -390,6 +390,9 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 	if s.Push != nil && deletedID != "" {
 		s.Push.ForgetUser(deletedID)
 	}
+	if s.Mobile != nil && deletedID != "" {
+		s.Mobile.ForgetUser(deletedID)
+	}
 	if s.WS != nil && deletedID != "" {
 		// paylaşım, üyelik ve atamaları temizle; çalışma alanına ulaşılamazsa başlangıç taraması temizler
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -423,6 +426,13 @@ func (s *Server) handleUserSessionsDelete(w http.ResponseWriter, r *http.Request
 		n = s.st.DeleteUserSessions(name, si.TokenH) // kendi oturumu açık kalsın
 	} else {
 		n = s.st.DeleteUserSessions(name)
+	}
+	if u, _ := s.st.User(name); s.Mobile != nil && u.ID != "" {
+		n += len(s.Mobile.List(u.ID))
+		if _, err := s.Mobile.ForgetUser(u.ID); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	s.st.Audit(si.Username, clientIP(r), "kullanici oturumlari kapat", name, true, itoa(n)+" oturum")
 	writeJSON(w, map[string]any{"ok": true, "count": n})

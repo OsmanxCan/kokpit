@@ -94,6 +94,12 @@ var migrations = []Migration{
 		Name:    "kullanıcı kimlikleri",
 		Data:    migrateUserIDs,
 	},
+	{
+		Version:  7,
+		Name:     "Yankı (internetsiz sohbet)",
+		MySQL:    yankiMySQL,
+		Postgres: yankiPostgres,
+	},
 }
 
 // mysqlUser kullanıcı adı ve etiket gibi tam eşleşmesi gereken metin sütunları
@@ -670,6 +676,44 @@ var chatPostgres = []string{
 )`,
 	`CREATE INDEX IF NOT EXISTS kokpit_chat_messages_chat_id ON kokpit_chat_messages (chat_id, id)`,
 	`CREATE INDEX IF NOT EXISTS kokpit_chat_messages_created ON kokpit_chat_messages (created_at)`,
+}
+
+// Migration 7: telefondan internetsiz yazılıp sonradan gelen mesajların paket kimliği
+// (aynı mesaj iki kez kaydedilmesin) ve yazılma zamanı; sohbetlerin Yankı anahtarları.
+// members, anahtarı almış üyelerdir: biri ayrılınca yeni anahtar üretilir.
+var yankiMySQL = []string{
+	`CREATE TABLE IF NOT EXISTS kokpit_chat_yanki (
+	message_id BIGINT NOT NULL PRIMARY KEY,
+	client_id CHAR(32)` + mysqlBin + ` NOT NULL,
+	sent_at BIGINT NOT NULL,
+	UNIQUE KEY kokpit_chat_yanki_client (client_id),
+	CONSTRAINT kokpit_chat_yanki_fk FOREIGN KEY (message_id) REFERENCES kokpit_chat_messages (id) ON DELETE CASCADE
+)` + mysqlTableOpts,
+	`CREATE TABLE IF NOT EXISTS kokpit_chat_keys (
+	group_id CHAR(32)` + mysqlBin + ` NOT NULL PRIMARY KEY,
+	chat_id BIGINT NOT NULL,
+	secret CHAR(64)` + mysqlBin + ` NOT NULL,
+	members TEXT NOT NULL,
+	replaced_at BIGINT NULL,
+	INDEX kokpit_chat_keys_chat (chat_id),
+	CONSTRAINT kokpit_chat_keys_fk FOREIGN KEY (chat_id) REFERENCES kokpit_chats (id) ON DELETE CASCADE
+)` + mysqlTableOpts,
+}
+
+var yankiPostgres = []string{
+	`CREATE TABLE IF NOT EXISTS kokpit_chat_yanki (
+	message_id BIGINT NOT NULL PRIMARY KEY REFERENCES kokpit_chat_messages (id) ON DELETE CASCADE,
+	client_id VARCHAR(32) NOT NULL UNIQUE,
+	sent_at BIGINT NOT NULL
+)`,
+	`CREATE TABLE IF NOT EXISTS kokpit_chat_keys (
+	group_id VARCHAR(32) NOT NULL PRIMARY KEY,
+	chat_id BIGINT NOT NULL REFERENCES kokpit_chats (id) ON DELETE CASCADE,
+	secret VARCHAR(64) NOT NULL,
+	members TEXT NOT NULL,
+	replaced_at BIGINT NULL
+)`,
+	`CREATE INDEX IF NOT EXISTS kokpit_chat_keys_chat ON kokpit_chat_keys (chat_id)`,
 }
 
 // Latest kodda tanımlı en yüksek migration sürümü.

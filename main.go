@@ -33,8 +33,10 @@ import (
 	"github.com/OsmanxCan/kokpit/internal/firewall"
 	"github.com/OsmanxCan/kokpit/internal/geoip"
 	"github.com/OsmanxCan/kokpit/internal/logrules"
+	"github.com/OsmanxCan/kokpit/internal/mobile"
 	"github.com/OsmanxCan/kokpit/internal/ports"
 	"github.com/OsmanxCan/kokpit/internal/portscan"
+	"github.com/OsmanxCan/kokpit/internal/quake"
 	"github.com/OsmanxCan/kokpit/internal/roles"
 	"github.com/OsmanxCan/kokpit/internal/security"
 	"github.com/OsmanxCan/kokpit/internal/server"
@@ -345,6 +347,13 @@ func serve(cfg *config.Config) {
 	// (migration 6) kullanıcı adı → kimlik eşlemesini buradan alır (StartAutoMigrate'ten önce)
 	srv.WS.SetUserDirectory(st.UserIDs)
 	// Telefon bildirimleri (Web Push): VAPID anahtarı veri klasöründe üretilir, dış servis yok
+	if reg, err := mobile.Open(cfg.DataDir); err != nil {
+		log.Printf("Kokpit Mobil kapalı: %v", err)
+	} else {
+		srv.Mobile = reg
+		srv.Quakes = quake.New(reg.Any) // kayıtlı telefon yoksa hiçbir yere istek gitmez
+		go srv.Quakes.Run(context.Background())
+	}
 	if pushSvc, err := webpush.Open(cfg.DataDir); err != nil {
 		log.Printf("telefon bildirimleri kapalı: %v", err)
 	} else {

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -111,13 +112,17 @@ type Service struct {
 	sendLimit       *Limiter
 	typingLimit     *Limiter // kullanıcı + sohbet
 	typingUserLimit *Limiter // kullanıcı (tüm sohbetler; veritabanına gitmeden önce)
+	meshLimit       *Limiter // Yankı ile gelen mesajlar
+
+	wakeMu sync.Mutex
+	wake   chan struct{} // bir mesaj değişince kapanır, bkz. Changed
 }
 
 // New Service ve Hub'ını oluşturur.
 func New(b Backend, att Attachments, users UserLookup) *Service {
 	s := &Service{B: b, Att: att, Users: users, Now: time.Now,
 		sendLimit: NewLimiter(SendLimit, SendWindow), typingLimit: NewLimiter(1, typingInterval),
-		typingUserLimit: NewLimiter(typingUserMax, typingInterval)}
+		typingUserLimit: NewLimiter(typingUserMax, typingInterval), meshLimit: NewLimiter(MeshLimit, MeshWindow)}
 	s.Hub = NewHub()
 	s.Hub.members = s.memberNames
 	s.Hub.peers = s.peerNames

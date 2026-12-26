@@ -1,6 +1,7 @@
 // Telefon uygulaması (PWA, 1.2): service worker, "uygulamayı yükle", bildirim aboneliği ve ikon rozeti.
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import { inApp } from './app'
 
 // ---------------------------------------------------------------- service worker
 
@@ -13,7 +14,7 @@ export function onNotificationOpen(fn: (path: string) => void) {
 }
 
 export function registerServiceWorker() {
-  if (!('serviceWorker' in navigator) || !window.isSecureContext) return
+  if (inApp || !('serviceWorker' in navigator) || !window.isSecureContext) return
   navigator.serviceWorker.register('/sw.js').catch(() => { /* eski tarayıcı veya http */ })
   navigator.serviceWorker.addEventListener('message', (e) => {
     const m = e.data || {}

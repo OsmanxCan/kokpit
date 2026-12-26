@@ -33,15 +33,17 @@ type ReplyRef struct {
 // Message mesaj (API biçimi). Silinmiş mesajın gövdesi boştur ("Bu mesaj silindi"
 // arayüzde gösterilir), ekleri ve bahsetmeleri yoktur.
 type Message struct {
-	ID          int64        `json:"id"`
-	ChatID      int64        `json:"chatId"`
-	Author      string       `json:"author"`
-	AuthorName  string       `json:"authorName"`
-	Kind        string       `json:"kind"`
-	Body        string       `json:"body"`
-	ReplyTo     *ReplyRef    `json:"replyTo,omitempty"`
-	CreatedAt   int64        `json:"createdAt"`
-	EditedAt    *int64       `json:"editedAt,omitempty"`
+	ID         int64     `json:"id"`
+	ChatID     int64     `json:"chatId"`
+	Author     string    `json:"author"`
+	AuthorName string    `json:"authorName"`
+	Kind       string    `json:"kind"`
+	Body       string    `json:"body"`
+	ReplyTo    *ReplyRef `json:"replyTo,omitempty"`
+	CreatedAt  int64     `json:"createdAt"`
+	EditedAt   *int64    `json:"editedAt,omitempty"`
+	// SentAt telefonda internetsiz yazılıp sonradan gelen mesajın yazılma zamanı (Unix saniyesi).
+	SentAt      *int64       `json:"sentAt,omitempty"`
 	Deleted     bool         `json:"deleted"`
 	Attachments []Attachment `json:"attachments"`
 	Mentions    []string     `json:"mentions"`
@@ -132,6 +134,17 @@ func (s *Service) fill(c q, msgs []*Message, members map[int64][]Member) error {
 		}
 		for _, id := range missing {
 			members[id] = more[id]
+		}
+	}
+	if len(live) > 0 {
+		sent, err := meshRows(c, live)
+		if err != nil {
+			return err
+		}
+		for id, x := range sent {
+			if at := x.sentAt / 1000; byID[id].CreatedAt-at > 60 { // hemen gelen mesajda gösterme
+				byID[id].SentAt = &at
+			}
 		}
 	}
 	if len(live) > 0 {
@@ -254,6 +267,7 @@ func (s *Service) systemMessage(c q, chatID int64, actor, text string) (int64, e
 
 // emitMessages yeni mesajları (message.new) sohbetin üyelerine gönderir.
 func (s *Service) emitMessages(ctx context.Context, chatID int64, ids []int64) {
+	s.bump()
 	if len(ids) == 0 || ((s.Hub == nil || !s.Hub.anyConnected()) && s.Push == nil) {
 		return
 	}
@@ -278,6 +292,7 @@ func (s *Service) emitMessages(ctx context.Context, chatID int64, ids []int64) {
 }
 
 func (s *Service) emitMessage(ctx context.Context, typ string, m *Message) {
+	s.bump()
 	ctx, cancel := bg(ctx)
 	defer cancel()
 	s.Hub.ToChat(ctx, m.ChatID, map[string]any{"type": typ, "message": m}, "")
