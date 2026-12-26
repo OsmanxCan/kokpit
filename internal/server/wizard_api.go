@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/OsmanxCan/kokpit/internal/sitewizard"
@@ -19,8 +18,11 @@ func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
 			t["error"] = err.Error()
 		}
 	}
-	_, certErr := os.Stat("/root/.cloudflared/cert.pem")
-	writeJSON(w, map[string]any{"tunnel": t, "cloudflare": s.CF.Enabled(), "cert": certErr == nil, "sites": s.Wizard.Sites()})
+	if tunnel.RemoteManaged() {
+		t["remoteManaged"] = true
+	}
+	writeJSON(w, map[string]any{"tunnel": t, "cloudflare": s.CF.Enabled(), "cert": sitewizard.CloudflaredCert(), "sites": s.Wizard.Sites(),
+		"env": s.Wizard.Env()})
 }
 
 func (s *Server) handleWizardPreview(w http.ResponseWriter, r *http.Request) {

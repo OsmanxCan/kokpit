@@ -3,7 +3,184 @@
 Bu dosyadaki her `## [sürüm]` bölümü, GitHub Release notu olarak otomatik kullanılır.
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 
-## [Yayımlanmamış]
+## [1.2.0] - 2026-12-26
+
+### Eklendi
+- **Telefon uygulaması (PWA):** Kokpit ana ekrana uygulama olarak eklenebilir (Ayarlar > Bu cihaz). Tam ekran açılış, uygulama ikonu ve kısayollar, bağlantı yokken açılan arayüz.
+- **Telefon bildirimleri:** sohbet mesajları, bahsetmeler, görev atamaları, paylaşımlar ve (yöneticiye) sunucu uyarıları. Web Push ile, dış servis veya kütüphane olmadan; her sunucu kendi anahtarını üretir, içerik uçtan uca şifrelenir. Bildirim her cihaz için ayrı açılır.
+- Uygulama ikonunda okunmamış sohbet sayısı.
+- Telefonun paylaş menüsünde Kokpit: dosya ve bağlantıları Dosyalarım'a yükle veya sohbete gönder.
+- **Yeni masaüstü arayüzü (umbrelOS benzeri):** kenar çubuğu kalktı, yerine kişisel bir ana ekran geldi.
+  - Manzara duvar kağıtları (dağlar, kutup ışığı, gece, sis, kumul, okyanus; kodla üretildi, `web/scripts/duvar-uret.py`) ve kendi fotoğrafını yükleme (sadece sahibi görür, sunucuda yeniden kodlanır). Düğmeler, anahtarlar ve odak halkası duvar kağıdının rengini alır; kendi fotoğrafında renk fotoğraftan bulunur.
+  - Ortada logo ve selamlama; altında saydam cam widget'lar (Dosyalar, Depolama, Canlı kullanım, Uyarılar, Görevler, Sohbet; en fazla 6) ve sayfalı uygulama ızgarası.
+  - Dock'un üstünde arama (Ctrl+K): uygulamalar ve Sunucu sayfaları.
+  - Yeni uygulama simgeleri: her uygulama için derinlikli, elle çizilmiş SVG simgeler (`web/public/ikon`).
+  - Altta dock: sabitlenmiş uygulamalar, açık uygulama göstergesi, sohbet rozeti. Bir ikona sağ tıklayıp (telefonda basılı tutup) dock'a eklenir veya çıkarılır.
+  - Uygulamalar ana ekranın üstünde bir pencerede açılır; telefonda tam ekran. Sunucu'nun sayfaları sadece Sunucu penceresinin kendi menüsünde.
+  - Ana ekranda boş yere sağ tıklayınca duvar kağıdı ve widget menüsü.
+  - Duvar kağıdı, dock ve widget düzeni hesaba bağlı (`PUT /api/me/desktop`), her cihazda aynı.
+- **Sohbet:**
+  - Birebir sohbetler ve gruplar; grup yöneticisi yeniden adlandırabilir, üye ekleyip çıkarabilir, yönetici atayabilir. Son yönetici ayrılınca en eski üye yönetici oluyor
+  - WebSocket ile gerçek zamanlı mesajlaşma: yazıyor göstergesi, çevrimiçi durumu, okundu bilgisi ("Görüldü", gruplarda kaç kişinin gördüğü)
+  - Bağlantı koparsa uyarı ve kendiliğinden yeniden bağlanma; bağlantı gelince kaçan mesajlar yükleniyor
+  - Markdown mesajlar, yanıtlama, düzenleme, silme, @bahsetme (bahsedilen kişiye bildirim), dosya ve resim gönderme, mesajlarda arama
+  - Sohbeti sessize alma ve gizleme; okunmamış sayıları uygulama ekranında, menüde ve sekme başlığında; başka sayfadayken yeni mesaj bildirimi
+  - Gruptan çıkarılan veya ayrılan kişi eski mesajlara da hemen erişimini kaybediyor. Kimse, yönetici bile, üyesi olmadığı sohbeti okuyamaz
+  - Bağlantı önizlemesi sunucudan çekilmiyor (gizlilik); spama karşı hız sınırı
+  - Askıya alınan veya Sohbet yetkisi kaldırılan kullanıcının bağlantıları hemen kapanıyor
+- **Dosyalarım:** herkese kendi depolama alanı
+  - Klasörler, liste ve küçük resimli ızgara görünümü, sıralama, arama, çoklu seçim (telefonda basılı tutarak), taşıma, kopyalama, yeniden adlandırma
+  - Büyük dosyalar parça parça yükleniyor; bağlantı koparsa kaldığı yerden devam ediyor. Her sayfada görünen yükleme paneli (ilerleme, iptal, tekrar dene); masaüstünde sürükle bırak, telefondan çoklu dosya seçme
+  - Resim, video ve ses önizleme; PDF'yi yeni sekmede açma; klasörü ZIP olarak indirme; videolarda ileri sarma
+  - Kullanıcılar arası paylaşım (Görüntüleyebilir / Düzenleyebilir); klasör paylaşımı içindeki her şeye geçerli. Kimse, yönetici bile, başkasının özel dosyasını göremez
+  - Çöp kutusu: geri yükleme, kalıcı silme, boşaltma; silinen dosyalar 30 gün sonra kendiliğinden siliniyor
+  - Kota: yönetici varsayılan kotayı ve kullanıcı başına kotayı belirleyebiliyor (Ayarlar → Kullanıcılar / Çalışma alanı); kota dolunca yükleme reddediliyor
+  - Dosyalar güvenli başlıklarla sunuluyor: sadece resim, video, ses, PDF ve metin sayfada açılıyor; SVG ve HTML asla çalıştırılmıyor. Diskte rastgele adlarla saklandığı için kullanıcının yazdığı bir ad sunucuda bir yola dönüşemiyor
+- **Kod:** Dosyalarım'daki metin ve kod dosyalarını düzenleme; klasör ağacı, sekmeler, dosya adına göre renklendirme (onlarca dil), bul ve değiştir, satır kaydırma, Ctrl/⌘+S, başka yerde değişen dosya için çakışma uyarısı
+- **Galeri:**
+  - Fotoğraf ve videolar çekim tarihine göre aylara gruplanmış zaman çizelgesinde; telefondan çoklu fotoğraf yükleme (Dosyalarım → Fotoğraflar)
+  - Tam ekran görüntüleyici: kaydırarak geçiş, iki parmakla ve çift dokunarak yakınlaştırma, aşağı kaydırıp kapatma, bilgi paneli
+  - Albümler ve albüm paylaşma; paylaşılan kişi sadece o albümdeki öğeleri görebiliyor, paylaşım kaldırılınca erişim hemen bitiyor
+  - Konum bilgisi varsayılan olarak gizli; açılsa bile sadece fotoğrafın sahibine gösteriliyor, albüm paylaşılanlara hiçbir zaman
+  - Küçük resimler bir kez üretilip saklanıyor; EXIF'ten çekim tarihi ve yönlendirme okunuyor; çok büyük ("bomba") görüntüler güvenlik için çözülmüyor
+- **Medya:**
+  - Video ve ses kütüphanesi, arama, "Kaldığın yerden devam et"
+  - Video oynatıcı: kaldığın yerden devam, oynatma hızı, tam ekran; sayfanın altında mini müzik çalar ve telefonun kilit ekranından kontrol
+  - Çalma listeleri
+  - ffmpeg kuruluysa video kapak resmi ve süre; ffmpeg sadece yerel dosyaları ve bilinen medya biçimlerini açacak şekilde kısıtlı çalışıyor
+- **Notlar uygulaması:**
+  - Markdown editörü: başlık, kalın, italik, liste, yapılacak listesi, bağlantı ve kod için dokunmatik araç çubuğu; telefonda Düzenle / Önizleme, geniş ekranda yan yana önizleme
+  - Klasörler (iç içe), etiketler, sabitleme, arşiv ve arama
+  - Otomatik kaydetme; aynı not başka yerde değiştirildiyse üzerine yazmak yerine uyarı ("Onların sürümünü yükle" / "Benimkini yine de kaydet")
+  - Resim ve dosya ekleme (yapıştırma, sürükle bırak veya seçme)
+  - Notu belirli kişilerle görüntüleme veya düzenleme izniyle paylaşma; paylaşılan kişiye bildirim. Kimse, yönetici bile, başkasının özel notunu okuyamaz
+- **Görevler uygulaması:**
+  - Projeler, Kanban panosu (fareyle, telefonda basılı tutarak ve klavyeyle sürükle bırak) ve liste görünümü
+  - Görevlerde Markdown açıklama, öncelik, bitiş tarihi, atananlar, etiketler, yapılacaklar listesi, dosya ekleri ve yorumlar
+  - Proje üyeleri ve rolleri (Sahip / Düzenleyen / Görüntüleyen); görüntüleyenler yorum yazabilir ama görevleri değiştiremez
+  - Sütun ekleme, sıralama, "tamamlanan sütun" işareti; oraya taşınan görev tamamlanmış sayılır
+  - "Bana atananlar": Tümü / Bu hafta / Gecikmiş
+  - Bildirimler: projeye eklenince, görev atanınca, göreve yorum yapılınca ve bitiş tarihine 24 saatten az kalınca
+  - Aynı görev iki yerde düzenlenirse uyarı (sürüm kontrolü)
+- **Dosya ekleri:** sunucunun diskinde, kayıtları çalışma alanı veritabanında; en fazla 20 MB. Resimler güvenli başlıklarla gösteriliyor, diğer dosyalar indiriliyor; not, görev veya proje silinince ekleri de siliniyor
+- Çalışma alanı veritabanı Kokpit güncellendikten sonra açılışta kendiliğinden yeni şema sürümüne taşınıyor (ilk kurulum yine yöneticinin onayıyla yapılıyor)
+- **Çalışma alanı (temel):** Kokpit artık sunucu panelinin yanında, ekipteki herkesin kullanabileceği bir çalışma alanı sunuyor. Ayarlar'dan tamamen kapatılabiliyor
+  - **Uygulama ekranı:** girişten sonra rolüne göre açabildiğin uygulamaların ikonları. Sunucu paneli "Sunucu" uygulamasına taşındı (`/sunucu`)
+  - **Kullanıcılar ve roller:** hazır Yönetici ve Üye rolleri; uygulama başına "yok / görüntüle / düzenle / yönet" izni ve Veritabanları'nda hangi bağlantıların görüneceği seçilebilen özel roller
+  - **Davet bağlantısı:** tek kullanımlık, 7 gün geçerli; kullanıcı şifresini ve 2FA'sını ilk girişte kendisi kuruyor
+  - Kullanıcıyı askıya alma ve silme, kullanıcının oturumlarını görme ve kapatma; son aktif yönetici korunuyor
+  - **Profil:** görünen ad, unvan, e-posta, telefon ve profil fotoğrafı (sunucuda küçültülüp meta verisi siliniyor)
+  - **Güvenlik:** kendi hesabından şifre ve 2FA değiştirme, açık oturumları tek tek veya toplu kapatma
+  - **Kişiler:** ekip rehberi; arama, çevrimiçi durumu, e-posta ve telefon
+  - **Çalışma alanı veritabanı:** Veritabanları'ndaki bir MySQL / MariaDB / PostgreSQL bağlantısı seçilip tek tıkla kuruluyor. Kokpit önce yetkileri deniyor, `kokpit_` önekli tablolarını kuruyor ve sürüm sürüm güncelliyor (iki Kokpit aynı anda güncelleyemez). Veritabanına ulaşılamazsa giriş ve sunucu paneli etkilenmiyor
+  - **Bildirim zili:** panel içi bildirimler, okunmamış sayısı ve okundu işaretleme
+- **Veritabanları uygulaması:** MySQL, MariaDB ve PostgreSQL veritabanlarını tarayıcıdan yönetme. Bu sunucudaki, başka bir sunucudaki veya bir hostingdeki veritabanına bağlanılabiliyor
+  - Bağlantı ekleme ve düzenleme; TLS modları (kapalı, tercih edilir, zorunlu, sertifika doğrulamalı). Şifreler veri klasöründe şifreli saklanıyor, tarayıcıya hiç gönderilmiyor; sunucu adresi değişirse kayıtlı şifre yeni adrese gönderilmiyor
+  - Kaydetmeden önce bağlantı testi: sürüm, gecikme, kullanıcı ve yetkiler; bağlanamazsa Türkçe ipucu (yanlış şifre, hostingde "Remote MySQL" IP izni, güvenlik duvarı, SSL zorunluluğu, bulunamayan veritabanı)
+  - Gezgin: veritabanları (sistem veritabanları gizli), PostgreSQL şemaları, tablolar ve görünümler; tahmini satır sayısı, boyut ve tablo arama
+  - Tablo verisi: sayfalı görünüm, sıralama, filtreler, NULL ve binary değerlerin ayrı gösterimi; birincil anahtarı olan tablolarda satır ekleme, düzenleme ve silme
+  - Tablo yapısı: sütunlar, indeksler, yabancı anahtarlar ve kopyalanabilir DDL
+  - SQL editörü: sözdizimi renklendirme, tablo adı tamamlama, Ctrl/⌘+Enter ile çalıştırma, birden fazla komut ve her biri için ayrı sonuç, hata konumunun işaretlenmesi, 30 sn zaman aşımı ve satır sınırı
+  - DROP, TRUNCATE, ALTER, WHERE'siz UPDATE/DELETE, GRANT/REVOKE ve kullanıcı oluşturma için nedenleri gösteren onay
+  - Bağlantı bazında **sadece okuma** modu: hem Kokpit'te izin listesiyle hem veritabanında salt okunur işlemle uygulanıyor
+  - Sorgu geçmişi (bağlantı başına son 100) ve kayıtlı sorgular
+  - Tabloyu veya sorgu sonucunu CSV ya da JSON olarak indirme; mysqldump/pg_dump ile SQL dökümü (araç kurulu değilse kurulum komutu gösteriliyor); `.sql` / `.sql.gz` içe aktarma (100 MB sınırı, onaylı)
+  - Bağlantı değişiklikleri, satır yazma, içe ve dışa aktarma ve veriyi değiştiren her sorgu işlem kayıtlarına yazılıyor (şifreler gizlenerek)
+  - Bütün ekranlar telefonda kullanılabiliyor
+- **Tünelsiz yayın** (yeni site sihirbazı):
+  - Cloudflare token'ı varsa A/AAAA kaydı API ile ekleniyor (proxy açık); sunucunun genel IP'si bulunamazsa (NAT) elle ekleme talimatı gösteriliyor
+  - Aynı adda çakışan DNS kaydı (örneğin tünelden kalan CNAME) önizlemede engelleyici uyarı olarak gösteriliyor; "Mevcut kaydı değiştir" seçeneğiyle değiştirilebiliyor
+  - HTTPS seçeneği: Yok / Let's Encrypt (certbot) / Cloudflare Origin sertifikası
+  - Let's Encrypt: certbot yüklü değilse kurulum komutu gösteriliyor; Kokpit kaydı önce proxy kapalı açıyor, sertifika alınınca proxy'yi açıyor. certbot başarısız olursa site HTTP'de kalıyor ve hata gösteriliyor
+  - Cloudflare Origin sertifikası: yapıştırılan sertifika ve anahtar doğrulanıyor (alan adını kapsıyor mu, süresi dolmuş mu, anahtar eşleşiyor mu), `/etc/ssl/kokpit/` altına yazılıyor (anahtar 0600); Nginx'e 443 bloğu ve https yönlendirmesi ekleniyor
+  - Uptime izleyicisi sonuçtaki duruma göre http veya https ile ekleniyor; site kaldırılınca DNS kayıtları ve sertifikalar da siliniyor
+- **PHP siteleri** (yeni site sihirbazı): WordPress, klasik PHP ve Laravel. Kurulu PHP-FPM sürümleri bulunup seçiliyor; yükleme klasörlerinde PHP çalıştırma engelleniyor; Laravel'de klasör `public` ile bitmiyorsa uyarılıyor
+- **Nginx varsayılan site kontrolü** (Güvenlik sayfası): sunucuda tanımlı olmayan bir alan adıyla (veya IP ile) gelen istekler 80 ve 443'te başka bir siteyi gösteriyor mu? Hangi sitenin göründüğü yazılıyor
+  - Tek tıkla düzeltme: 80'de `return 444`, 443'te `ssl_reject_handshake on` olan varsayılan site. Önce önizleme: ne değişecek, başka bir `default_server` var mı, hangi siteler etkilenecek. Ubuntu'nun `default` sitesi sadece onayla devre dışı bırakılıyor (dosyası silinmiyor). `nginx -t` başarısız olursa geri alınıyor; istenirse kaldırılabiliyor
+  - Site sihirbazı, varsayılan site kurulu değilse önizlemede hatırlatıyor
+- **Deploy: GitHub'dan klonla:** "Depo adresi" alanı; klasör yoksa veya boşsa depo `git clone` ile indiriliyor, klasörün sahibi çalıştıran kullanıcı oluyor, klonlama çıktısı canlı izleniyor. Sadece `https://` adresleri kabul ediliyor
+  - Gizli depolar için erişim token'ı: şifreli saklanıyor, tarayıcıya geri gönderilmiyor, adrese, komut satırına veya loglara yazılmıyor; sonraki `git fetch` işlemlerinde de kullanılıyor
+- Siteler sayfasında **yarım kalmış siteler** listesi ve tek tıkla temizleme
+
+### Güvenlik
+- Telefon bildirimleri sadece bilinen push servislerine gönderilir; istemciden gelen abonelik adresiyle sunucu keyfi adreslere istek atamaz.
+- Cloudflare ve Telegram token'ları ayar dosyasında şifreli saklanıyor (eski düz metin değerler otomatik taşınır).
+- Yönetici olmayanlar Veritabanları'nda sadece izin verilen adreslere bağlantı açabilir (Ayarlar > Roller); panel iç ağı yoklamak için kullanılamaz. Çalışma alanı bağlantısı role verilemez ve yönetici dışındakilere görünmez.
+- Veritabanı "sadece okuma" modunda yan etkili fonksiyonlar (oturum sonlandırma, dosya okuma, kilit, bekleme) engelleniyor.
+- Silinen kullanıcının paylaşım, üyelik ve atamaları temizleniyor.
+- **Çalışma alanı verileri artık kullanıcı adıyla değil, değişmez ve tekrar kullanılmayan bir kullanıcı kimliğiyle tutuluyor.** Silinen bir kullanıcının adıyla yeni hesap açılırsa yeni hesap eski kişinin notlarını, dosyalarını, sohbetlerini, paylaşımlarını, proje üyeliklerini ve bildirimlerini göremez. Mevcut veriler açılışta kendiliğinden dönüştürülüyor (şema 6); daha önce silinmiş kullanıcıların kayıtları hiçbir hesapla eşleşmeyecek biçimde işaretleniyor. Oturumlar da hesap kimliğine bağlandı
+- **Veritabanları → İçe aktar** artık SQL dosyasındaki istemci komutlarını (kabuk komutu çalıştırma, sunucudaki dosyaları okuma) çalıştırmıyor; dosya sadece veritabanında SQL olarak çalışıyor. Bu açık 0.6'dan beri vardı; içe aktarma yetkisi olan herkesi etkiliyordu. PostgreSQL için güncel `psql` gerekiyor (13.22, 14.19, 15.14, 16.10, 17.6 veya sonrası)
+- MySQL/MariaDB çalışma alanında bildirimler kullanıcı adında büyük/küçük harf ayrımıyla eşleşiyor
+- Kişi başına açık sohbet bağlantısı sayısı (8) ve "yazıyor" bildirimleri sınırlandı
+- Çalma listesine eklerken erişilemeyen dosyalar var olmayan dosyalarla aynı şekilde "bulunamadı" görünüyor; başkalarının dosyaları hakkında bilgi edinilemiyor
+- Markdown'da resim olarak sadece panelin kendi ekleri gösteriliyor
+- Veritabanı bağlantısının TLS ayarı düşürülürse kayıtlı şifrenin yeniden girilmesi gerekiyor
+
+### Değişti
+- Not, görev ve sohbet ekleri yükleyenin depolama kotasına sayılıyor; Dosyalarım'daki ve kullanıcı listesindeki kullanım dosyalar ile eklerin toplamını gösteriyor
+- Yeni kullanıcı adları "u_" ile başlayamaz (kullanıcı kimlikleri için ayrıldı)
+- Silinmiş kullanıcılar paylaşım, üye ve mesaj listelerinde "Silinmiş kullanıcı" olarak görünüyor
+- Web terminalinin WebSocket kodu ortak bir pakete taşındı (boşta kalan bağlantılar kapatılıyor, mesaj boyutu sınırlı)
+- Yöneticinin dosya gezgininin adı "Sunucu dosyaları" oldu; düzenleyicisi renklendirmeli kod editörüne geçti (Ctrl+S, satır kaydırma)
+- **Bütün sunucu sayfaları ve API'leri** (terminal, canlı akışlar, dosya indirme dahil) artık sadece Yönetici rolüne açık; kontrol API düzeyinde yapılıyor
+- 0.7 öncesi kullanıcılar otomatik olarak Yönetici oldu; `kokpit kullanici-ekle` kullanıcıyı her zaman aktif Yönetici yapıyor
+- Çalışma alanı kapalıyken sadece yöneticiler giriş yapabiliyor
+- Oturum listesi ve "diğer oturumları kapat" artık sadece kendi oturumlarını kapsıyor; diğer kullanıcıların oturumları Ayarlar → Kullanıcılar'dan yönetiliyor
+- Ayarlar Kişisel (Profil, Güvenlik) ve Sistem olarak ikiye ayrıldı
+- Veritabanları'nda rolün izin vermediği işlemler gizleniyor; görüntüleme yetkisiyle sorgular salt okunur çalışıyor, yönetici olmayanlar sadece kendi sorgu geçmişini görüyor
+- Yetkisiz (403) yanıtlar artık oturumu kapatmıyor
+- **Yeni site sihirbazı, tünelsiz yayında:**
+  - Önizleme artık HTTPS'in kurulmadığını açıkça uyarıyor (`sudo certbot --nginx -d <alan adı>` veya Cloudflare Origin sertifikası); formda da aynı not görünüyor
+  - 80/443 portları firewall'da herkese açık değilse (örn. sadece Cloudflare aralıkları) Let's Encrypt doğrulamasının zaman aşımına uğrayacağı uyarılıyor
+  - DNS açıklaması A kaydını (sunucunun IP'si) ve aynı adlı CNAME'in önce silinmesi gerektiğini anlatıyor
+  - Uptime izleyicisi `http://` ile ekleniyor, `X-Forwarded-Proto` doğru gönderiliyor, "Siteyi aç" http adresini açıyor
+- Sihirbazda "Tek sayfa uygulaması" seçeneği varsayılan olarak kapalı; React, Vue veya Angular router kullanan uygulamalarda açılması gerektiği açıklandı
+- Sihirbazdan "Deploy projesi ekle" denince klasör olarak derleme çıktısı (dist, build…) yerine projenin kendi klasörü öneriliyor
+- Cloudflare panelinden (token ile) yönetilen tünellerde sihirbaz `config.yml`'yi boşuna değiştirmek yerine bunu açıkça söylüyor
+- Yol haritası `PLAN.md` dosyasına yazıldı; README, REHBER ve geliştirme rehberi 0.4 özelliklerine göre güncellendi
+
+### Düzeltildi
+- Profil fotoğrafı değişince başkaları da hemen yenisini görüyor (önbellek doğrulaması).
+- Dosyalarım'da sayfa yenilense de yarım kalan yükleme kaldığı yerden devam ediyor.
+- Kod'da kaydedilmemiş değişiklik varken tarayıcının geri tuşu uyarıyor.
+- SQL editörü MySQL'de `DELIMITER` satırını tanıyor; prosedürlerin bütün sonuç kümeleri gösteriliyor.
+- Dinleyen portlarda iç içe firewall adres aralıkları doğru değerlendiriliyor.
+- Site sihirbazı çökse bile oluşturduğu DNS kaydı ve uptime izleyicisi kaldırırken bulunuyor.
+- Deploy'da token kullanıcı adı ayarlanabiliyor (Bitbucket gibi sağlayıcılar için).
+- Entegrasyon testleri paket başına ayrı veritabanı kullanıyor; paralel çalıştırmada artık çakışmıyor.
+- **Veritabanları:** PostgreSQL'de büyük harf içeren sütun adlarına (örneğin EF Core'un ürettiği `"Id"`) sahip tablolarda satırlar açılırken ve düzenlenirken çıkan `column ""Id"" does not exist` hatası giderildi
+- **Port taramaları:** süresi dolan veya elle kaldırılan engelin firewall kuralı silinemezse kayıt artık silinmiyor; hata, deneme sayısı ve bir sonraki deneme zamanı gösteriliyor, artan aralıklarla (en fazla saatte bir) yeniden deneniyor ve "Tekrar dene" ile elle denenebiliyor. Böylece UFW'de sahipsiz kural kalmıyor
+- **Web saldırıları:** "Nginx gerçek IP'yi kaydetmiyor" kontrolü siteye özel access loglarına da bakıyor ve hangi sitelerin etkilendiğini gösteriyor; `/.github/`, `/.well-known/`, `robots.txt`, sitemap ve uygulamaların `/credentials` gibi sayfaları artık "hassas dosya" sayılmıyor
+- **Dinleyen portlar:** UFW kuralları sırasıyla (ilk eşleşen kural geçerli) değerlendiriliyor; ALLOW'dan önce gelen DENY artık görülüyor. IPv4 ve IPv6 ayrı, port aralıkları ve çoklu portlar dahil hesaplanıyor
+- **Cloudflare:** 50'den fazla alan adı olan hesaplarda alan adları sayfa sayfa okunuyor
+- **Yeni site sihirbazı:** panel oluşturma sırasında kapanırsa yapılan değişiklikler kaybolmuyor (yarım kayıt tutuluyor); bir site oluşturulurken site listesi beklemiyor
+- Deploy: dolu ve git deposu olmayan bir klasöre ya da başka bir depoya bağlı bir klasöre klonlama açık bir hata mesajıyla reddediliyor
+- **Yeni site sihirbazı:**
+  - `config.yml`'de tünel adı yazılıysa CNAME artık doğru tünel kimliğine (UUID) yönleniyor; kimlik bulunamazsa hatalı kayıt açılmıyor
+  - Tünel kuralı, onu kapsayan joker kuralın (`*.alanadi.com`) önüne ekleniyor; yeni site joker kurala takılmıyor
+  - `originRequest` gibi iç içe alanlar içeren tünel ayarlarında kural silmek dosyayı bozmuyor
+  - Statik site klasörü olarak sistem klasörleri, Kokpit veri klasörü ve bunlara giden sembolik bağlantılar seçilemiyor
+  - Bağlantı koparsa veya sonuç alınamazsa aynı siteyi ikinci kez oluşturmayı önermiyor; Siteler listesini kontrol etmeni söylüyor
+  - Durum sorgusu tünel yeniden başlarken takılı kalmıyor
+  - Uptime izleyicisi veya sihirbaz kaydı silinemezse adım başarısız olarak gösteriliyor
+- **Cloudflare:** panelden elle silinmiş bir engel Kokpit'ten sorunsuz kaldırılıyor (süresi dolan engeller takılı kalmıyor); aynı IPv6 adresi farklı yazımla iki kez engellenmiyor; alan adı değiştirilince başka alan adının olayları karışmıyor; token hiçbir alan adına erişemiyorsa uyarı çıkıyor
+- **Web saldırıları:** "ilk/son görülme" zamanları ve "son saldırılar" listesi döndürülmüş loglarda da doğru; yanıt vermeyen sitelerde sızıntı kontrolü raporu dakikalarca bekletmiyor; Yenile butonu tek istek gönderiyor ve sonraki otomatik yenilemeler logları baştan okumuyor; açıkta kalan dosya uyarısı 7 günlük görünümde doğru süreyi yazıyor
+- **Log kuralları:** eşik, süre, işlem veya engel süresi değişince kural yeniden başlatmadan uygulanıyor; 20 kural sınırı ve "kural bulunamadı" hataları gösteriliyor (önceden sessizce kaydedilmiyordu); kaynak değişince eski yol temizleniyor
+- **Port taramaları:** saat geri alındığında raporun çökmesi giderildi; ayarlar penceresinde yazılanlar sayfa yenilenince silinmiyor
+- Dinleyen portlar kartında yenileme hataları gösteriliyor, liste boşken bilgi mesajı çıkıyor
+- Uptime ayrıntıları açılamazsa sonsuza kadar "Yükleniyor" yazmıyor
+- Form etiketleri ekran okuyucular için alanlara bağlandı; telefonda pencere butonları ve sekmeler taşmıyor
+
+## [0.4.1] - 2026-11-26
+
+### Eklendi
+- Yeni site sihirbazında **"Hangi projeler destekleniyor?"** bilgi kutusu: seçilen türe göre (çalışan uygulama veya statik dosyalar) hangi projelerin nasıl yayınlanacağı (Next.js, NestJS, Laravel Octane, Django/FastAPI, Go, Docker…; Vite, Angular, Hugo…) ve desteklenmeyenler (PHP-FPM ile çalışan siteler, tünelsiz HTTPS)
+
+### Düzeltildi
+- Panel aynı Cloudflare Tünel'in arkasındaysa, sihirbazla site oluştururken veya kaldırırken tünel yeniden başlatılınca panelin bağlantısı da kopuyor ve "Unexpected token '<' … is not valid JSON" hatası alınıyordu. Oluşturma ve kaldırma artık arka planda çalışıyor; arayüz bağlantı kopsa da beklemeye devam ediyor ve bağlantı gelince sonucu gösteriyor
+- Cloudflare veya ara bir sunucu JSON yerine kendi HTML hata sayfasını döndürdüğünde anlaşılmaz bir hata yerine açık bir mesaj gösteriliyor
+
+## [0.4.0] - 2026-11-26
 
 ### Eklendi
 - **Port tarama tespiti** (Saldırılar → Port taramaları): Nmap, masscan gibi araçlarla yapılan taramalar firewall'un engellediği bağlantılardan tespit edilir; tarama türü (SYN, FIN, NULL, XMAS, UDP), taranan portlar ve ülke gösterilir
@@ -36,6 +213,7 @@ Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme
   - DNS kaydı: Cloudflare token varsa API ile, yoksa `cloudflared` sertifikası varsa onunla eklenir; ikisi de yoksa eklenecek kayıt gösterilir
   - İsteğe bağlı uptime izleyicisi; ardından tek tıkla deploy projesi ekleme
   - Her değişiklik uygulanmadan önce önizlenir; bir adım başarısız olursa önceki adımlar geri alınır. Sihirbazla oluşturulan siteler sonradan aynı yerden kaldırılabilir (uygulamanın dosyalarına dokunulmaz)
+  - Sınırlar: tünel kullanılmıyorsa Nginx'te sadece 80 portu ayarlanır, HTTPS certbot veya Cloudflare Origin sertifikasıyla ayrıca eklenmelidir. PHP-FPM ile çalışan siteler (WordPress, klasik Laravel) desteklenmez
 - Saldırılar sayfası üç sekme oldu: SSH, Web, Port taramaları
 
 ### Değişti

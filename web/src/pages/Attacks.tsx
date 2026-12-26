@@ -4,11 +4,11 @@ import { PortScans } from './PortScans'
 import { WebAttacks } from './WebAttacks'
 import { countryName, flag } from '../lib/geo'
 import { RefreshCw, Globe2, LoaderCircle } from 'lucide-react'
-import { type AttackReport } from '../lib/api'
+import { api, type AttackReport } from '../lib/api'
 import { usePoll } from '../lib/hooks'
 import { ago } from '../lib/format'
 import {
-  Alert, Button, Card, CardContent, CardHeader, Empty, ErrorBox, Loading, PageHeader, Table, Tabs, Tag, Td, Th, THead, Tr,
+  Alert, Button, Card, CardContent, CardHeader, Empty, ErrorBox, Loading, PageHeader, Table, Tabs, Tag, Td, Th, THead, Tr, toast,
 } from '../components/ui'
 
 type MapData = { viewBox: string; locations: { id: string; d: string }[] }
@@ -58,7 +58,7 @@ function WorldMap({ counts, max }: { counts: Map<string, { count: number; ips: n
       </svg>
       {hover && (
         <div className="pointer-events-none absolute z-10 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md"
-          style={{ left: Math.min(hover.x + 12, (box.current?.clientWidth ?? 0) - 170), top: hover.y + 12 }}>
+          style={{ left: Math.max(0, Math.min(hover.x + 12, (box.current?.clientWidth ?? 0) - 170)), top: hover.y + 12 }}>
           <div className="font-medium">{flag(hover.cc)} {countryName(hover.cc.toUpperCase())}</div>
           <div className="text-muted-foreground">{h ? `${nf.format(h.count)} deneme · ${nf.format(h.ips)} IP` : 'deneme yok'}</div>
         </div>
@@ -99,7 +99,7 @@ function Timeline({ values, range }: { values: number[]; range: '24h' | '7d' }) 
   )
 }
 
-// Saldırılar sayfası: SSH denemeleri ve port taramaları iki sekmede.
+// Saldırılar sayfası: SSH denemeleri, web saldırıları ve port taramaları ayrı sekmelerde.
 export function Attacks() {
   const [params, setParams] = useSearchParams()
   const s = params.get('sekme')
@@ -115,12 +115,18 @@ export function Attacks() {
 
 function SSHAttacks({ switcher }: { switcher: ReactNode }) {
   const [range, setRange] = useState<'24h' | '7d'>('24h')
-  const [fresh, setFresh] = useState(0)
   const [allIps, setAllIps] = useState(false)
-  const { data, error, loading, reload } = usePoll<AttackReport>(`/api/security/attacks?range=${range}${fresh ? `&fresh=1&n=${fresh}` : ''}`, 60000)
+  const { data, error, loading, setData } = usePoll<AttackReport>(`/api/security/attacks?range=${range}`, 60000)
+  const [refreshing, setRefreshing] = useState(false)
+
+  // Yenile: SSH loglarını baştan okut (fresh=1). Sonraki otomatik yenilemeler önbelleği kullanır.
+  async function refresh() {
+    setRefreshing(true)
+    try { setData(await api.get<AttackReport>(`/api/security/attacks?range=${range}&fresh=1`)) } catch (e) { toast.err((e as Error).message) } finally { setRefreshing(false) }
+  }
 
   const counts = useMemo(() => new Map((data?.countries ?? []).map((c) => [c.cc, c])), [data])
-  const max = data?.countries.reduce((m, c) => (c.cc === '??' ? m : Math.max(m, c.count)), 0) ?? 0
+  const max = (data?.countries ?? []).reduce((m, c) => (c.cc === '??' ? m : Math.max(m, c.count)), 0) ?? 0
 
   const header = (
     <PageHeader
@@ -130,7 +136,7 @@ function SSHAttacks({ switcher }: { switcher: ReactNode }) {
         <div className="flex flex-wrap gap-2">
           {switcher}
           <Tabs value={range} onChange={setRange} items={[{ id: '24h', label: '24 saat' }, { id: '7d', label: '7 gün' }]} />
-          <Button onClick={() => { setFresh(Date.now()); reload() }} loading={loading} aria-label="Yenile"><RefreshCw size={14} /></Button>
+          <Button onClick={refresh} loading={loading || refreshing} aria-label="Yenile"><RefreshCw size={14} /></Button>
         </div>
       }
     />

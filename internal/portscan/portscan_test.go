@@ -179,3 +179,117 @@ func TestOff(t *testing.T) {
 		t.Fatal("kapalıyken tarama tespit edildi")
 	}
 }
+
+func TestReportFutureStart(t *testing.T) {
+	e, _ := newEngine(t, settings.PortScan{})
+	// saat geri alınmışsa tarama başlangıcı "gelecekte" görünebilir; rapor çökmemeli
+	future := time.Now().Add(2 * time.Hour)
+	if s := feedScan(e, "203.0.113.77", 40, "SYN", future); s == nil {
+		t.Fatal("tarama tespit edilmedi")
+	}
+	r := e.Report(24*time.Hour, 24)
+	if r.Targeted+r.Internet != 1 || r.Hourly[23] != 1 {
+		t.Errorf("%+v", r)
+	}
+	if r := e.Report(time.Second, 0); len(r.Hourly) != 1 {
+		t.Errorf("kova: %+v", r.Hourly)
+	}
+}
+
+func TestUnbanFailureKeepsRecord(t *testing.T) {
+	e, _ := newEngine(t, settings.PortScan{})
+	fail := true
+	var calls int
+	e.UnbanFunc = func(ip string) error {
+		calls++
+		if fail {
+			return fmt.Errorf("ufw: kilit alınamadı")
+		}
+		return nil
+	}
+	now := time.Now()
+	if err := e.Ban("45.148.10.5", "deneme", 1, "can"); err != nil {
+		t.Fatal(err)
+	}
+	// süre doldu, kaldırma başarısız: kayıt kalmalı, hata ve sonraki deneme yazılmalı
+	t1 := now.Add(2 * time.Hour)
+	e.Tick(t1)
+	b := e.Bans()
+	if len(b) != 1 || b[0].UnbanError == "" || b[0].UnbanTries != 1 || b[0].NextTry != t1.Add(time.Minute).Unix() {
+		t.Fatalf("başarısız kaldırmadan sonra kayıt: %+v", b)
+	}
+	// bekleme süresi dolmadan tekrar denenmez
+	e.Tick(t1.Add(30 * time.Second))
+	if calls != 1 {
+		t.Fatalf("bekleme süresi içinde yeniden denendi: %d", calls)
+	}
+	// ikinci başarısız deneme: bekleme iki katına çıkar
+	t2 := t1.Add(time.Minute)
+	e.Tick(t2)
+	if b := e.Bans(); calls != 2 || b[0].UnbanTries != 2 || b[0].NextTry != t2.Add(2*time.Minute).Unix() {
+		t.Fatalf("ikinci deneme: %d %+v", calls, b)
+	}
+	// diske de yazılmış olmalı
+	if b := Open(filepathDir(e), e.cfg).Bans(); len(b) != 1 || b[0].UnbanError == "" {
+		t.Fatalf("hata durumu diske yazılmadı: %+v", b)
+	}
+	// başarılı olunca kayıt silinir
+	fail = false
+	e.Tick(t2.Add(2 * time.Minute))
+	if len(e.Bans()) != 0 {
+		t.Fatalf("başarılı kaldırmadan sonra kayıt kaldı: %+v", e.Bans())
+	}
+}
+
+func TestManualUnbanFailure(t *testing.T) {
+	e, _ := newEngine(t, settings.PortScan{})
+	fail := true
+	e.UnbanFunc = func(ip string) error {
+		if fail {
+			return fmt.Errorf("ufw: hata")
+		}
+		return nil
+	}
+	feedScan(e, "45.148.10.6", 100, "SYN", time.Now())
+	if err := e.Ban("45.148.10.6", "deneme", 0, "can"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Unban("45.148.10.6"); err == nil {
+		t.Fatal("hata dönmedi")
+	}
+	b := e.Bans()
+	if len(b) != 1 || !b[0].Removing || b[0].UnbanError == "" {
+		t.Fatalf("kalıcı engel elle kaldırılamayınca kayıt: %+v", b)
+	}
+	for _, s := range e.Report(time.Hour, 1).Scans {
+		if s.IP == "45.148.10.6" && !s.Banned {
+			t.Error("kural duruyorken tarama engelsiz gösterildi")
+		}
+	}
+	// yeniden engelleme bekleyen kaldırmayı iptal eder
+	if err := e.Ban("45.148.10.6", "tekrar", 0, "can"); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.Bans(); len(b) != 1 || b[0].Removing || b[0].UnbanError != "" {
+		t.Fatalf("yeniden engelleme: %+v", b)
+	}
+	e.Tick(time.Now().Add(2 * time.Hour))
+	if len(e.Bans()) != 1 {
+		t.Fatal("yeniden engellenen kayıt Tick'te kaldırıldı")
+	}
+	// kaldırma isteği Tick ile tekrar denenir ve başarılı olunca kayıt silinir
+	e.Unban("45.148.10.6")
+	fail = false
+	e.Tick(time.Now().Add(2 * time.Hour))
+	if len(e.Bans()) != 0 {
+		t.Fatalf("tekrar denemede silinmedi: %+v", e.Bans())
+	}
+	for _, s := range e.Report(time.Hour, 1).Scans {
+		if s.IP == "45.148.10.6" && s.Banned {
+			t.Error("engel kalktığı halde tarama engelli görünüyor")
+		}
+	}
+	if err := e.Unban("45.148.10.6"); err == nil {
+		t.Error("olmayan engel kaldırıldı")
+	}
+}

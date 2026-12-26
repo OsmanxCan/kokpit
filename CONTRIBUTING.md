@@ -4,8 +4,9 @@ Katkıların için teşekkürler! Geliştirme ortamı ve proje yapısı için [G
 
 - Hata bildirimi veya özellik önerisi için issue aç
 - Büyük değişikliklerden önce issue'da konuşalım
+- Neyin planlandığını ve neyin bilinçli olarak kapsam dışı bırakıldığını [PLAN.md](PLAN.md)'de görebilirsin
 - Güvenlik açıkları için **issue açma**, [SECURITY.md](SECURITY.md)'ye bak
-- Go tarafında dış paket eklemekten kaçın. Proje bilerek sadece standart kütüphaneyle yazıldı
+- Go tarafında dış paket eklemekten kaçın. Proje bilerek standart kütüphaneyle yazıldı; tek istisna veritabanı sürücüleri (`go-sql-driver/mysql`, `jackc/pgx`)
 - Arayüz metinleri Türkçe, sade ve açık olsun
 
 Pull request göndermeden önce:

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   ChevronRight, Download, EllipsisVertical, File, FileArchive, FileCode2, FileImage, FileText, FileVideo, FileAudio, Folder,
   FolderPlus, FilePlus, HardDrive, Link2, Lock, Pencil, RefreshCw, Trash2, Upload, X, FolderInput, CheckCircle2, AlertCircle,
-  LoaderCircle, FolderLock,
+  LoaderCircle, FolderLock, WrapText,
 } from 'lucide-react'
 import { GrantDialog, RootDialog, permLabel } from '../components/FolderAccess'
 import { api, type FileEntry, type FileListing, type FileRoot, type TextFileT } from '../lib/api'
@@ -11,6 +11,9 @@ import { bytes, dateTime } from '../lib/format'
 import {
   Button, Card, cn, ConfirmButton, Dialog, Empty, ErrorBox, Field, Input, Loading, Menu, MenuItem, PageHeader, Select, toast,
 } from '../components/ui'
+
+// Kod editörü (CodeMirror) ayrı parça olarak yüklenir
+const CodeEditor = lazy(() => import('../components/code/CodeEditor'))
 
 const CHUNK = 50 * 1024 * 1024 // Cloudflare tek istekte en fazla 100 MB kabul eder
 
@@ -202,6 +205,11 @@ function Editor({ root, path, readOnly, onClose, onSaved }: { root: string; path
       setBusy(false)
     }
   }, [f, path, readOnly, root, text, onSaved])
+  // CodeMirror'daki Ctrl+S her zaman güncel kaydetme fonksiyonunu çağırsın
+  const saveRef = useRef(save)
+  saveRef.current = save
+  const [wrap, setWrap] = useState(() => localStorage.getItem('kokpit-kod-sarma') === '1')
+  const toggleWrap = () => setWrap((w) => { try { localStorage.setItem('kokpit-kod-sarma', w ? '0' : '1') } catch { /* yoksay */ } return !w })
 
   const close = () => { if (!dirty || window.confirm('Kaydedilmemiş değişiklikler kaybolacak. Kapatılsın mı?')) onClose() }
   const name = path?.split('/').pop()
@@ -215,6 +223,7 @@ function Editor({ root, path, readOnly, onClose, onSaved }: { root: string; path
           <div className="truncate font-mono text-xs text-muted-foreground">{root}:{path}</div>
         </div>
         {readOnly && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Lock size={12} /> yazma izni yok</span>}
+        {f && !f.binary && !f.tooBig && <Button size="icon" variant={wrap ? 'secondary' : 'ghost'} onClick={toggleWrap} aria-pressed={wrap} title="Satırları kaydır" aria-label="Satırları kaydır"><WrapText size={16} /></Button>}
         {!readOnly && f && !f.binary && !f.tooBig && <Button size="sm" variant="default" onClick={save} loading={busy} disabled={!dirty}>Kaydet <kbd className="ml-1 hidden text-[10px] opacity-60 sm:inline">Ctrl+S</kbd></Button>}
         <Button size="icon" variant="ghost" onClick={close} aria-label="Kapat"><X size={16} /></Button>
       </div>
@@ -226,23 +235,10 @@ function Editor({ root, path, readOnly, onClose, onSaved }: { root: string; path
             <Button onClick={() => { window.location.href = '/api/files/download?' + q({ root, path: path! }) }}><Download size={14} /> İndir</Button>
           </div>
         ) : (
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            readOnly={readOnly}
-            spellCheck={false}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save() }
-              if (e.key === 'Tab' && !readOnly) {
-                e.preventDefault()
-                const t = e.currentTarget, s = t.selectionStart, en = t.selectionEnd
-                const v = text.slice(0, s) + '\t' + text.slice(en)
-                setText(v)
-                requestAnimationFrame(() => { t.selectionStart = t.selectionEnd = s + 1 })
-              }
-            }}
-            className="block h-full w-full resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed outline-none [tab-size:4]"
-          />
+          <Suspense fallback={<Loading />}>
+            <CodeEditor docKey={`${root}:${path}`} value={f.content} filename={name ?? ''} readOnly={readOnly} wrap={wrap}
+              onChange={(v) => setText(v)} onSave={() => saveRef.current()} label={name} surface="popover" />
+          </Suspense>
         )}
       </div>
     </Dialog>
@@ -412,7 +408,7 @@ export function Files() {
   if (roots.length === 0) {
     return (
       <div className="space-y-5">
-        <PageHeader title="Dosyalar" />
+        <PageHeader title="Sunucu dosyaları" />
         <Card>
           <div className="flex flex-col items-center gap-3 py-14 text-center">
             <FolderLock className="text-muted-foreground" />
@@ -433,7 +429,7 @@ export function Files() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Dosyalar"
+        title="Sunucu dosyaları"
         desc="Sunucudaki izin verilen klasörlerde gezin, dosya yükle, indir ve düzenle. Dosyaları buraya sürükleyip bırakabilirsin."
         action={
           <div className="flex flex-wrap gap-2">

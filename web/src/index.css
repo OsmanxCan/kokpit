@@ -15,8 +15,8 @@
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary: var(--wp-primary, oklch(0.205 0 0));
+  --primary-foreground: var(--wp-primary-fg, oklch(0.985 0 0));
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
@@ -25,10 +25,10 @@
   --accent-foreground: oklch(0.205 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: var(--wp-brand, oklch(0.708 0 0));
   --sidebar: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.955 0 0);
-  --brand: oklch(0.75 0.16 70);
+  --brand: var(--wp-brand, oklch(0.75 0.16 70));
   --success: oklch(0.6 0.15 155);
   --warning: oklch(0.7 0.16 70);
   --destructive: oklch(0.577 0.245 27.325);
@@ -44,8 +44,8 @@
   --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
+  --primary: var(--wp-primary, oklch(0.922 0 0));
+  --primary-foreground: var(--wp-primary-fg, oklch(0.205 0 0));
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -54,10 +54,10 @@
   --accent-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: var(--wp-brand, oklch(0.556 0 0));
   --sidebar: oklch(0.205 0 0);
   --sidebar-accent: oklch(0.269 0 0);
-  --brand: oklch(0.78 0.16 70);
+  --brand: var(--wp-brand, oklch(0.78 0.16 70));
   --success: oklch(0.72 0.15 155);
   --warning: oklch(0.8 0.15 75);
   --destructive: oklch(0.704 0.191 22.216);
@@ -158,3 +158,91 @@
 @keyframes sayfa { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 /* "backwards": animasyon bitince transform kalmasın; kalırsa içerideki fixed öğeler (pencereler) kayar */
 .sayfa-gir { animation: sayfa .25s ease-out backwards; }
+
+/* Alttan açılan panel (telefonda); geniş ekranda sayfa geçişiyle aynı */
+@keyframes alt { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.alt-gir { animation: alt .22s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { .alt-gir { animation: none; } }
+
+/* Markdown içeriği (Notlar, görev açıklamaları, yorumlar) */
+.markdown { line-height: 1.65; overflow-wrap: anywhere; }
+.markdown > * + * { margin-top: 0.75em; }
+.markdown h1 { font-size: 1.5em; font-weight: 600; line-height: 1.25; }
+.markdown h2 { font-size: 1.25em; font-weight: 600; line-height: 1.3; }
+.markdown h3 { font-size: 1.08em; font-weight: 600; }
+.markdown ul { list-style: disc; padding-left: 1.4em; }
+.markdown ol { list-style: decimal; padding-left: 1.4em; }
+.markdown li + li { margin-top: 0.25em; }
+.markdown a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+.markdown code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.9em; background: var(--muted); padding: 0.1em 0.35em; border-radius: 4px; }
+.markdown pre { background: var(--muted); padding: 0.75em 1em; border-radius: 8px; overflow-x: auto; }
+.markdown pre code { background: none; padding: 0; }
+.markdown blockquote { border-left: 3px solid var(--border); padding-left: 1em; color: var(--muted-foreground); }
+.markdown img { max-width: 100%; height: auto; border-radius: 8px; }
+.markdown table { border-collapse: collapse; display: block; overflow-x: auto; }
+.markdown th, .markdown td { border: 1px solid var(--border); padding: 0.35em 0.7em; }
+.markdown hr { border: 0; border-top: 1px solid var(--border); }
+
+/* Sohbet mesajları: daha sıkı satır aralığı; kendi balonunda (koyu zemin) kod ve bağlantı renkleri */
+.chat-md { line-height: 1.45; }
+.chat-md > * + * { margin-top: 0.4em; }
+.chat-md h1, .chat-md h2, .chat-md h3 { font-size: 1em; }
+.chat-md pre { padding: 0.5em 0.75em; font-size: 0.92em; }
+.chat-own .markdown code, .chat-own .markdown pre { background: color-mix(in oklch, var(--primary-foreground) 16%, transparent); }
+.chat-own .markdown a { color: inherit; }
+.chat-own .markdown blockquote { color: inherit; opacity: 0.8; border-left-color: color-mix(in oklch, var(--primary-foreground) 40%, transparent); }
+.mention { font-weight: 600; color: var(--info); }
+.mention-me { background: color-mix(in oklch, var(--brand) 25%, transparent); border-radius: 4px; padding: 0 2px; color: inherit; }
+.chat-own .mention { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- Masaüstü (1.1) ---------- */
+
+/* Uygulama penceresinin içerik yüksekliği: tam ekran uygulamalar (Sohbet, Kod, Notlar…) bunu kullanır.
+   Telefonda: ekran - başlık. Geniş ekranda: ekran - üst boşluk - dock alanı - başlık. */
+:root { --app-h: calc(100dvh - 3.25rem - 1px - env(safe-area-inset-top)); }
+@media (min-width: 768px) { :root { --app-h: calc(100dvh - 0.75rem - 5.75rem - 3.25rem - 2px); } }
+
+/* Duvar kağıdı: üstte ve altta hafif karartma (yazılar ve dock okunsun) + gren */
+.duvar::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.22), transparent 30%, transparent 70%, rgb(0 0 0 / 0.28));
+}
+.duvar::after {
+  content: ""; position: absolute; inset: 0; opacity: .07; pointer-events: none; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Buzlu cam: duvar kağıdının üstündeki widget, dock ve menüler (umbrelOS gibi açık ve saydam) */
+.cam {
+  background: linear-gradient(rgb(255 255 255 / 0.15), rgb(255 255 255 / 0.09)), rgb(20 20 30 / 0.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 12px 40px -12px rgb(0 0 0 / 0.35);
+}
+.cam-koyu { background: rgb(24 24 32 / 0.55); border-color: rgb(255 255 255 / 0.14); }
+.zil-cam:empty { display: none; }
+.cam-ic { background: rgb(255 255 255 / 0.12); border: 1px solid rgb(255 255 255 / 0.12); }
+/* Açık duvar kağıtlarında beyaz yazı okunsun */
+.yazi-golge { text-shadow: 0 1px 2px rgb(0 0 0 / 0.6), 0 0 8px rgb(0 0 0 / 0.35), 0 2px 18px rgb(0 0 0 / 0.3); }
+
+/* Uygulama penceresi: bulanıklık ayrı bir katmanda, böylece pencere içindeki
+   "fixed" öğeler (tam ekran terminal, alt paneller) pencereye hapsolmaz. */
+.pencere { position: fixed; isolation: isolate; }
+.pencere::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  background: color-mix(in oklch, var(--background) 88%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(1.4);
+  backdrop-filter: blur(30px) saturate(1.4);
+}
+@media (max-width: 767px) { .pencere::before { background: var(--background); } }
+
+/* Pencere açılışı: tek animasyon. "backwards": bitince transform kalmaz. */
+@keyframes pencere { from { opacity: 0; transform: scale(.965) translateY(10px); } to { opacity: 1; transform: none; } }
+.pencere-gir { animation: pencere .28s cubic-bezier(.2, .8, .2, 1) backwards; }
+@media (prefers-reduced-motion: reduce) { .pencere-gir { animation: none; } }
+
+/* Dock ikonu: üzerine gelince hafifçe büyür */
+.dock-ikon { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.dock-ikon:hover { transform: translateY(-4px) scale(1.1); }
+.dock-ikon:active { transform: scale(.94); }

@@ -4,7 +4,7 @@ import {
   Rocket, Plus, Pencil, Trash2, History, EllipsisVertical, GitBranch, FolderGit2, Square, ArrowUp, ArrowDown, X,
   RotateCcw, Send, CheckCircle2, XCircle, Undo2, LoaderCircle, Ban, ScrollText,
 } from 'lucide-react'
-import { api, type DeployItem, type DeployProject, type DeployRun, type DeployStep } from '../lib/api'
+import { api, type DeployItem, type DeployProject, type DeployRun, type DeploySaveReq, type DeploySaveResp, type DeployStep } from '../lib/api'
 import { usePoll } from '../lib/hooks'
 import { ago, dateTime, duration } from '../lib/format'
 import {
@@ -124,7 +124,7 @@ function HistoryDialog({ project, onClose, onRun, onLog }: { project: DeployItem
                   <RunTag r={r} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate">{r.to ? <><span className="font-mono text-xs">{short(r.to)}</span> {r.message}</> : (r.error || '—')}</div>
-                    <div className="text-xs text-muted-foreground">{dateTime(r.start)} · {who(r)}{r.end ? ` · ${duration(r.end - r.start)}` : ''}{r.target ? ' · geri alma' : ''}</div>
+                    <div className="text-xs text-muted-foreground">{dateTime(r.start)} · {who(r)}{r.end ? ` · ${duration(r.end - r.start)}` : ''}{r.target ? ' · geri alma' : ''}{r.kind === 'clone' ? ' · klonlama' : ''}</div>
                   </div>
                   <Button size="sm" variant="ghost" onClick={() => onLog(r.id)}>Çıktı</Button>
                 </li>
@@ -162,13 +162,21 @@ function HistoryDialog({ project, onClose, onRun, onLog }: { project: DeployItem
 
 // ---------------------------------------------------------------- proje formu
 
-const blank: DeployProject = { id: '', name: '', dir: '/var/www/', branch: 'main', steps: [], pm2: '', healthUrl: '', autoRollback: true, telegram: false, runAs: '', createdAt: 0 }
+const blank: DeployProject = { id: '', name: '', dir: '/var/www/', branch: 'main', steps: [], pm2: '', healthUrl: '', autoRollback: true, telegram: false, runAs: '', createdAt: 0, repoUrl: '', tokenSet: false }
 
-function ProjectForm({ open, initial, pm2, onClose, onSaved }: { open: boolean; initial: DeployProject | null; pm2: string[]; onClose: () => void; onSaved: () => void }) {
+function ProjectForm({ open, initial, pm2, onClose, onSaved, onClone }: {
+  open: boolean; initial: DeployProject | null; pm2: string[]; onClose: () => void; onSaved: () => void; onClone: (runId: string) => void
+}) {
   const [f, setF] = useState<DeployProject>(blank)
+  const [token, setToken] = useState('')
+  const [clearToken, setClearToken] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  useEffect(() => { if (open) { setF(initial ? { ...initial, steps: initial.steps.map((s) => ({ ...s })) } : { ...blank, steps: [] }); setErr('') } }, [open, initial])
+  useEffect(() => {
+    if (!open) return
+    setF(initial ? { ...blank, ...initial, steps: initial.steps.map((s) => ({ ...s })) } : { ...blank, steps: [] })
+    setToken(''); setClearToken(false); setErr('')
+  }, [open, initial])
   const set = <K extends keyof DeployProject>(k: K, v: DeployProject[K]) => setF((x) => ({ ...x, [k]: v }))
   const setStep = (i: number, p: Partial<DeployStep>) => setF((x) => ({ ...x, steps: x.steps.map((s, j) => (j === i ? { ...s, ...p } : s)) }))
   const move = (i: number, d: number) => setF((x) => {
@@ -177,11 +185,13 @@ function ProjectForm({ open, initial, pm2, onClose, onSaved }: { open: boolean; 
 
   async function save() {
     setBusy(true); setErr('')
+    const body: DeploySaveReq = { ...f, token: token.trim() || undefined, clearToken: clearToken && !token.trim() }
     try {
-      if (initial?.id) await api.put(`/api/deploy/${initial.id}`, f)
-      else await api.post('/api/deploy', f)
+      const r = initial?.id ? await api.put<DeploySaveResp>(`/api/deploy/${initial.id}`, body) : await api.post<DeploySaveResp>('/api/deploy', body)
       toast.ok(initial?.id ? 'Proje güncellendi' : 'Proje eklendi')
+      if (r.cloneError) toast.err(`Klonlama başlatılamadı: ${r.cloneError}`)
       onSaved(); onClose()
+      if (r.cloneRun) onClone(r.cloneRun.id)
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -192,7 +202,24 @@ function ProjectForm({ open, initial, pm2, onClose, onSaved }: { open: boolean; 
       <div className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Proje adı"><Input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Web sitesi" maxLength={50} autoFocus={!initial} /></Field>
-          <Field label="Klasör" hint="Sunucudaki proje klasörü (git deposu)"><Input value={f.dir} onChange={(e) => set('dir', e.target.value)} className="font-mono" /></Field>
+          <Field label="Klasör" hint={f.repoUrl ? 'Yoksa veya boşsa depo buraya klonlanır' : 'Sunucudaki proje klasörü (git deposu)'}><Input value={f.dir} onChange={(e) => set('dir', e.target.value)} className="font-mono" /></Field>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Depo adresi" hint="İsteğe bağlı. Sadece https:// adresleri; klasör zaten bir git deposuysa boş bırakabilirsin">
+            <Input value={f.repoUrl} onChange={(e) => set('repoUrl', e.target.value)} placeholder="https://github.com/kullanici/proje.git" className="font-mono" spellCheck={false} autoComplete="off" />
+          </Field>
+          <Field label="Erişim token'ı (gizli depolar için)"
+            hint={<>GitHub'da fine-grained token oluştur: sadece bu depoyu seç, <b className="font-medium">Contents: Read-only</b> izni yeter. Token şifreli saklanır ve bir daha gösterilmez.</>}>
+            <Input type="password" value={token} onChange={(e) => { setToken(e.target.value); setClearToken(false) }} disabled={!f.repoUrl.trim()}
+              placeholder={clearToken ? 'Kaydedince silinecek' : f.tokenSet ? 'Kayıtlı · değiştirmek için yenisini gir' : 'Açık depolar için gerekmez'} autoComplete="new-password" spellCheck={false} />
+            <Input value={f.tokenUser ?? ''} onChange={(e) => set('tokenUser', e.target.value)} disabled={!f.repoUrl.trim()} className="mt-2 font-mono"
+              placeholder="Kullanıcı adı (isteğe bağlı, Bitbucket gibi sağlayıcılar için)" aria-label="Token kullanıcı adı" spellCheck={false} autoComplete="off" />
+            {f.tokenSet && !token && (
+              <button type="button" className="mt-1 cursor-pointer text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => setClearToken((x) => !x)}>
+                {clearToken ? 'Silmekten vazgeç' : "Kayıtlı token'ı sil"}
+              </button>
+            )}
+          </Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Git dalı" hint="Boş bırakırsan git kullanılmaz, sadece adımlar çalışır"><Input value={f.branch} onChange={(e) => set('branch', e.target.value)} placeholder="main" className="font-mono" /></Field>
@@ -334,6 +361,7 @@ export function Deploy() {
                     {p.telegram && <span title="Telegram'dan deploy edilebilir"><Send size={12} className="text-muted-foreground" /></span>}
                   </div>
                   <div className="truncate font-mono text-xs text-muted-foreground">{p.dir}</div>
+                  {p.repoUrl && <div className="truncate text-xs text-muted-foreground" title={p.repoUrl}>{p.repoUrl.replace(/^https:\/\//, '')}{p.tokenSet ? ' · token kayıtlı' : ''}</div>}
                 </div>
                 <Menu trigger={(o) => <Button size="icon" variant="ghost" onClick={o} aria-label="Diğer işlemler"><EllipsisVertical size={14} /></Button>}>
                   {(close) => <>
@@ -358,6 +386,9 @@ export function Deploy() {
                     </div>
                   </div>
                 ) : <div className="text-muted-foreground">Git kullanılmıyor</div>}
+                {p.repoUrl && !p.git.hash && !p.busy && (
+                  <div className="text-xs text-warning">Depo henüz klonlanmadı. Deploy et önce depoyu klonlar; hata için son çıktıya bak.</div>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   {p.steps.map((s, i) => <span key={i} className="rounded-md bg-muted px-2 py-0.5 text-xs" title={s.cmd}>{s.name}</span>)}
                   {p.pm2 && <span className="rounded-md bg-muted px-2 py-0.5 text-xs">PM2: {p.pm2}</span>}
@@ -395,6 +426,7 @@ export function Deploy() {
                 <li key={r.id} className="flex flex-wrap items-center gap-3 border-t px-6 py-2.5 text-sm">
                   <RunTag r={r} />
                   <span className="font-medium">{name(r.project)}</span>
+                  {r.kind === 'clone' && <Tag>klonlama</Tag>}
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
                     {r.to && <span className="font-mono text-xs">{short(r.to)} </span>}{r.status === 'ok' || r.status === 'running' ? r.message : r.error}
                   </span>
@@ -408,7 +440,7 @@ export function Deploy() {
       )}
       {data.runs.length === 0 && projects.length > 0 && <Empty>Henüz deploy yapılmadı.</Empty>}
 
-      <ProjectForm open={form.open} initial={form.p} pm2={data.pm2 ?? []} onClose={() => setForm({ open: false, p: null })} onSaved={reload} />
+      <ProjectForm open={form.open} initial={form.p} pm2={data.pm2 ?? []} onClose={() => setForm({ open: false, p: null })} onSaved={reload} onClone={setLog} />
       <HistoryDialog project={hist} onClose={() => setHist(null)} onRun={(t) => hist && run(hist, t)} onLog={(id) => { setHist(null); setLog(id) }} />
       <LogDialog runId={log} onClose={() => setLog(null)} onDone={reload} />
     </div>

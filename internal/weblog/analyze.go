@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -74,11 +75,134 @@ func anyContains(s string, list ...string) bool {
 	return false
 }
 
-// sensitive hassas dosya yolları; 200 dönerse dışarı sızıyor olabilir.
-var sensitive = []string{"/.env", "/.git/", "/.git", "/.svn/", "/.hg/", "/.aws/", "/.ssh/", "/id_rsa", "/.htpasswd", "/.htaccess",
-	"/.ds_store", "/wp-config.php.", "/config.php.bak", "/web.config", "/.npmrc", "/.dockercfg", "/docker-compose.yml",
-	"/backup.zip", "/backup.sql", "/backup.tar", "/dump.sql", "/database.sql", "/db.sql", "/.vscode/", "/.idea/",
-	"/phpinfo.php", "/info.php", "/server-status", "/.bash_history", "/credentials", "/secrets.json"}
+// ---------- hassas dosya yolları ----------
+//
+// Yol "/" ile parçalara bölünür ve her parça ayrı değerlendirilir; böylece "/.github/"
+// ".git" sayılmaz, "/credentials" gibi uygulama sayfaları da hassas dosya olmaz. 200 dönen
+// eşleşmeler ayrıca içerik kontrolüyle doğrulanır (bkz. verifyFinding).
+
+// benignPrefix bilinen, zararsız yollar (kök dizinde).
+var benignPrefix = []string{"/.well-known/", "/.github/", "/apple-app-site-association", "/robots.txt", "/favicon",
+	"/sitemap", "/ads.txt", "/app-ads.txt", "/humans.txt", "/security.txt", "/manifest.json", "/site.webmanifest",
+	"/browserconfig.xml", "/apple-touch-icon"}
+
+// secretDirs içindeki her şey hassastır ("/.git", "/.git/config", "/app/.aws/credentials").
+var secretDirs = map[string]bool{".git": true, ".svn": true, ".hg": true, ".bzr": true, ".ssh": true,
+	".aws": true, ".azure": true, ".kube": true, ".docker": true, ".gnupg": true, ".vscode": true, ".idea": true}
+
+// secretFiles herhangi bir dizinde bulunduğunda hassas olan dosya adları.
+var secretFiles = map[string]bool{
+	".htpasswd": true, ".htaccess": true, ".ds_store": true, ".npmrc": true, ".pypirc": true, ".netrc": true, ".pgpass": true,
+	".my.cnf": true, ".dockercfg": true, ".git-credentials": true, ".gitconfig": true, ".bash_history": true, ".zsh_history": true,
+	".mysql_history": true, ".psql_history": true, ".sh_history": true, ".boto": true, ".s3cfg": true, ".terraformrc": true,
+	"id_rsa": true, "id_dsa": true, "id_ecdsa": true, "id_ed25519": true, "authorized_keys": true, "known_hosts": true,
+	"web.config": true, "docker-compose.yml": true, "docker-compose.yaml": true, "secrets.json": true, "secrets.yml": true,
+	"secrets.yaml": true, "credentials.json": true, "credentials.xml": true, "service-account.json": true,
+	"phpinfo.php": true, "info.php": true, "php_info.php": true, "pinfo.php": true, "server-status": true, "server-info": true,
+	"wp-config.bak": true, "wp-config.old": true, "wp-config.txt": true, "wp-config.save": true, "terraform.tfstate": true,
+	"terraform.tfvars": true, "sftp-config.json": true, "filezilla.xml": true, "sitemanager.xml": true, "dump.rdb": true,
+}
+
+// rootConfigs sadece kök dizinde hassas sayılan yapılandırma dosyaları (alt dizinlerde
+// sıkça zararsız ön yüz dosyalarıdır).
+var rootConfigs = map[string]bool{"config.json": true, "config.yml": true, "config.yaml": true, "config.php.bak": true,
+	"appsettings.json": true, "parameters.yml": true, "database.yml": true, "settings.py": true, "local_settings.py": true,
+	"config.inc.php.bak": true, "configuration.php.bak": true, "application.properties": true, "application.yml": true}
+
+// alwaysSecretExt her adla hassas olan uzantılar (veritabanı dökümü, yedek, anahtar).
+var alwaysSecretExt = []string{".sql", ".sql.gz", ".sql.zip", ".sql.bz2", ".sql.xz", ".sqlite", ".sqlite3", ".db", ".mdb",
+	".dump", ".bak", ".old", ".orig", ".save", ".swp", ".swo", ".pem", ".key", ".ppk", ".p12", ".pfx", ".kdbx", ".tfstate"}
+
+// archiveExt sadece şüpheli adlarla hassas olan arşivler (normal siteler de .zip sunar).
+var archiveExt = []string{".tar.gz", ".tar.bz2", ".tar.xz", ".tar", ".tgz", ".zip", ".rar", ".7z", ".gz"}
+
+// suspiciousNames yedek arşivlerinde sık kullanılan adlar.
+var suspiciousNames = map[string]bool{"backup": true, "backups": true, "bak": true, "dump": true, "db": true, "database": true,
+	"data": true, "site": true, "www": true, "html": true, "public_html": true, "wwwroot": true, "web": true, "htdocs": true,
+	"old": true, "archive": true, "sql": true, "mysql": true, "prod": true, "production": true, "src": true, "source": true,
+	"home": true, "root": true, "app": true, "release": true, "deploy": true, "files": true, "temp": true, "tmp": true,
+	"wordpress": true, "wp": true, "wp-content": true, "admin": true, "dist": true, "build": true, "export": true}
+
+var backupNameRe = regexp.MustCompile(`^(backup|bak|dump|db|site|www)[-_.]?\d*$|^\d{4}[-_]?\d{2}[-_]?\d{2}$|^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|dev|app|com\.tr|tr|co|info|biz|xyz)$`)
+
+func hasSecretExt(p string) bool {
+	name := p[strings.LastIndexByte(p, '/')+1:]
+	for _, ext := range alwaysSecretExt {
+		if strings.HasSuffix(name, ext) && len(name) > len(ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// sensitivePath decode edilmiş (küçük harfli) yolun sızdırılmaması gereken bir dosyayı
+// hedefleyip hedeflemediğini söyler.
+func sensitivePath(p string) bool {
+	p, _, _ = strings.Cut(p, "?")
+	p, _, _ = strings.Cut(p, "#")
+	if !strings.HasPrefix(p, "/") {
+		// "GET http://site/.env" gibi mutlak adresler
+		if i := strings.Index(p, "://"); i >= 0 {
+			if j := strings.IndexByte(p[i+3:], '/'); j >= 0 {
+				p = p[i+3+j:]
+			} else {
+				return false
+			}
+		} else {
+			p = "/" + p
+		}
+	}
+	p = path.Clean(p) // "//", "/./", "/x/../" (başka bir kategoriyi kandırmak için) sadeleşir
+	for _, b := range benignPrefix {
+		if (strings.HasPrefix(p, b) || p == strings.TrimSuffix(b, "/")) && !hasSecretExt(p) {
+			return false
+		}
+	}
+	segs := strings.Split(strings.Trim(p, "/"), "/")
+	for i, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		last := i == len(segs)-1
+		if secretDirs[seg] {
+			return true
+		}
+		// .env, .env.local, .env.production, .env.bak, .env~ (".environment" değil)
+		if seg == ".env" || strings.HasPrefix(seg, ".env.") || strings.HasPrefix(seg, ".env~") || strings.HasPrefix(seg, ".env_") ||
+			strings.HasPrefix(seg, ".env-") {
+			return true
+		}
+		if secretFiles[seg] {
+			return true
+		}
+		if !last {
+			continue
+		}
+		// wp-config.php.bak, wp-config.php~, config.php.save gibi kaynak kodu yedekleri
+		if strings.HasPrefix(seg, "wp-config.php") && seg != "wp-config.php" {
+			return true
+		}
+		if j := strings.Index(seg, ".php"); j > 0 && j+4 < len(seg) && (seg[j+4] == '.' || seg[j+4] == '~' || seg[j+4] == '_') {
+			return true
+		}
+		if i == 0 && rootConfigs[seg] {
+			return true
+		}
+		if hasSecretExt(seg) {
+			return true
+		}
+		for _, ext := range archiveExt {
+			if strings.HasSuffix(seg, ext) && len(seg) > len(ext) {
+				name := strings.TrimSuffix(seg, ext)
+				if suspiciousNames[name] || backupNameRe.MatchString(name) {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
 
 var categories = []category{
 	{"rce", "Komut çalıştırma denemesi", func(p, ua string) bool {
@@ -97,13 +221,7 @@ var categories = []category{
 		return anyContains(p, "<script", "javascript:", "onerror=", "onload=", "<svg", "alert(", "document.cookie")
 	}},
 	{"sensitive", "Hassas dosya arama", func(p, ua string) bool {
-		path, _, _ := strings.Cut(p, "?")
-		for _, s := range sensitive {
-			if strings.HasPrefix(path, s) || strings.Contains(path, s) {
-				return true
-			}
-		}
-		return false
+		return sensitivePath(p)
 	}},
 	{"wordpress", "WordPress taraması", func(p, ua string) bool {
 		return anyContains(p, "/wp-login.php", "/wp-admin", "/xmlrpc.php", "/wp-content/", "/wp-includes/", "/wp-json/", "/wordpress/")
@@ -216,8 +334,9 @@ type logFile struct {
 	path, site string
 }
 
-// logFiles Nginx'in yazdığı access loglarını ve döndürülmüş kopyalarını bulur.
-func logFiles(since time.Time) []logFile {
+// logBases Nginx'in yazdığı (döndürülmemiş) access logları: yol → site adı
+// ("" = genel log).
+func logBases() map[string]string {
 	bases := map[string]string{"/var/log/nginx/access.log": ""}
 	if sites, err := nginx.Sites(); err == nil {
 		for _, s := range sites {
@@ -226,8 +345,13 @@ func logFiles(since time.Time) []logFile {
 			}
 		}
 	}
+	return bases
+}
+
+// logFiles Nginx'in yazdığı access loglarını ve döndürülmüş kopyalarını bulur.
+func logFiles(since time.Time) []logFile {
 	var out []logFile
-	for base, site := range bases {
+	for base, site := range logBases() {
 		cands, _ := filepath.Glob(base + "*")
 		for _, c := range cands {
 			rest := strings.TrimPrefix(c, base)
@@ -271,6 +395,7 @@ type Analyzer struct {
 	files    func(time.Time) []logFile
 	verify   func(Finding, []string) Finding
 	notified map[string]time.Time
+	vcache   map[string]verified
 }
 
 func NewAnalyzer() *Analyzer {
@@ -353,7 +478,13 @@ func (a *Analyzer) build(rng string) *Report {
 				ips[e.IP] = x
 			}
 			x.st.Requests++
-			x.st.Last = e.TS.Unix()
+			// dosyalar en yeniden eskiye okunur (access.log, access.log.1, ...); sırayla değil min/maks al
+			if ts := e.TS.Unix(); ts > x.st.Last {
+				x.st.Last = ts
+			}
+			if ts := e.TS.Unix(); ts < x.st.First {
+				x.st.First = ts
+			}
 			if e.Status == 404 {
 				x.st.NotFound++
 			}
@@ -382,8 +513,9 @@ func (a *Analyzer) build(rng string) *Report {
 				r.Hourly[i]++
 			}
 			r.Recent = append(r.Recent, Hit{TS: e.TS.Unix(), IP: e.IP, Method: e.Method, Path: truncate(e.Path, 200), Status: e.Status, Cats: cats, Site: e.Site})
-			if len(r.Recent) > 400 {
-				r.Recent = r.Recent[len(r.Recent)-200:]
+			if len(r.Recent) > 400 { // en yeni 200'ü tut (dosyalar zaman sırasıyla okunmuyor)
+				sort.SliceStable(r.Recent, func(i, j int) bool { return r.Recent[i].TS > r.Recent[j].TS })
+				r.Recent = r.Recent[:200]
 			}
 			// hassas dosya 200 döndüyse şüpheli
 			if e.Status == 200 && e.Bytes > 0 && contains(cats, "sensitive") {
@@ -460,8 +592,15 @@ func (a *Analyzer) build(rng string) *Report {
 			}
 		}
 	}
+	deadline := time.Now().Add(verifyBudget)
 	for _, f := range finds {
-		v := a.verify(*f, hosts)
+		var v Finding
+		if time.Now().After(deadline) {
+			v = *f
+			v.Note = "içerik kontrolü zaman aşımı nedeniyle yapılmadı; elle kontrol et"
+		} else {
+			v = a.verifyCached(*f, hosts)
+		}
 		r.Findings = append(r.Findings, v)
 		if v.Confirmed && a.OnFind != nil {
 			k := v.URL
@@ -478,6 +617,38 @@ func (a *Analyzer) build(rng string) *Report {
 	}
 	sort.Slice(r.Findings, func(i, j int) bool { return r.Findings[i].Confirmed && !r.Findings[j].Confirmed })
 	return r
+}
+
+// verifyBudget bir rapor için sızıntı doğrulamasına ayrılan en uzun süre (yanıt vermeyen
+// sitelerde rapor dakikalarca beklemesin).
+const verifyBudget = 30 * time.Second
+
+type verified struct {
+	f  Finding
+	at time.Time
+}
+
+// verifyCached aynı yolu her raporda yeniden istememek için sonucu 1 saat saklar.
+func (a *Analyzer) verifyCached(f Finding, hosts []string) Finding {
+	k := f.Site + "\x00" + f.Path
+	a.mu.Lock()
+	if a.vcache == nil {
+		a.vcache = map[string]verified{}
+	}
+	c, ok := a.vcache[k]
+	a.mu.Unlock()
+	if ok && time.Since(c.at) < time.Hour {
+		f.Confirmed, f.URL, f.Note = c.f.Confirmed, c.f.URL, c.f.Note
+		return f
+	}
+	v := a.verify(f, hosts)
+	a.mu.Lock()
+	if len(a.vcache) > 1000 {
+		a.vcache = map[string]verified{}
+	}
+	a.vcache[k] = verified{v, time.Now()}
+	a.mu.Unlock()
+	return v
 }
 
 func contains(l []string, s string) bool {
@@ -530,6 +701,12 @@ var verifyClient = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*h
 // Tek sayfa uygulamaları her yola 200 ile ana sayfayı döndürdüğünden durum kodu tek başına yeterli değil.
 func verifyFinding(f Finding, hosts []string) Finding {
 	sig := signature(f.Path)
+	// yol logdan (saldırgandan) gelir: "GET http://baska.site/.env" gibi mutlak adresler
+	// sitenin adresine eklenince bozuk/başka bir adres oluşturmasın
+	if !strings.HasPrefix(f.Path, "/") || strings.ContainsAny(f.Path, " \t\r\n") {
+		f.Note = "yol beklenmeyen biçimde; içerik kontrolü yapılmadı"
+		return f
+	}
 	if sig == nil {
 		f.Note = "içerik kontrolü yapılamadı; elle kontrol et"
 		return f

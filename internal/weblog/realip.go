@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/OsmanxCan/kokpit/internal/cfips"
 )
@@ -17,15 +19,26 @@ import (
 const RealIPFile = "/etc/nginx/conf.d/kokpit-realip.conf"
 
 type RealIP struct {
-	Nginx      bool     `json:"nginx"`      // nginx kurulu mu
-	Configured bool     `json:"configured"` // gerçek IP ayarı var mı
-	Header     string   `json:"header"`
-	From       int      `json:"from"`       // güvenilen kaynak sayısı
-	Kokpit     bool     `json:"kokpit"`     // ayar Kokpit tarafından mı yapıldı
-	Tunnel     bool     `json:"tunnel"`     // cloudflared kurulu
-	LocalShare float64  `json:"localShare"` // son isteklerin yüzde kaçı 127.0.0.1'den görünüyor
-	ConfD      bool     `json:"confd"`      // conf.d nginx.conf'a dahil mi
-	Problems   []string `json:"problems,omitempty"`
+	Nginx      bool    `json:"nginx"`      // nginx kurulu mu
+	Configured bool    `json:"configured"` // gerçek IP ayarı var mı
+	Header     string  `json:"header"`
+	From       int     `json:"from"`       // güvenilen kaynak sayısı
+	Kokpit     bool    `json:"kokpit"`     // ayar Kokpit tarafından mı yapıldı
+	Tunnel     bool    `json:"tunnel"`     // cloudflared kurulu
+	LocalShare float64 `json:"localShare"` // son isteklerin yüzde kaçı 127.0.0.1'den görünüyor
+	// LocalSites isteklerinin önemli bir kısmı 127.0.0.1'den görünen loglar (siteye özel
+	// loglar dahil; en son yazılan birkaç log örneklenir)
+	LocalSites []LocalSite `json:"localSites,omitempty"`
+	ConfD      bool        `json:"confd"` // conf.d nginx.conf'a dahil mi
+	Problems   []string    `json:"problems,omitempty"`
+}
+
+// LocalSite tek bir access logdaki yerel (127.0.0.1 / ::1) istek oranı.
+type LocalSite struct {
+	Site  string  `json:"site"` // "" = genel log
+	Path  string  `json:"path"`
+	Share float64 `json:"share"`
+	Lines int     `json:"lines"` // örneklenen satır
 }
 
 var (
@@ -80,24 +93,67 @@ func CheckRealIP() RealIP {
 	}
 	_, ferr := os.Stat(RealIPFile)
 	r.Kokpit = ferr == nil
-	r.LocalShare = localShare("/var/log/nginx/access.log", 2000)
+	r.LocalShare, r.LocalSites = localShares(logBases(), sampleLogs, sampleLines)
 	return r
 }
 
-// localShare logun son n satırında 127.0.0.1 / ::1 kaynaklı isteklerin oranı.
-func localShare(path string, n int) float64 {
-	lines := tail(path, n)
-	if len(lines) == 0 {
-		return 0
+const (
+	sampleLogs  = 8    // en son yazılan bu kadar access log örneklenir
+	sampleLines = 1000 // her logun son satırları
+	// bir logun "etkilenmiş" sayılması için gereken yerel istek oranı ve en az satır
+	localSiteShare = 20.0
+	localSiteMin   = 20
+)
+
+// localShares en son değiştirilmiş en fazla maxLogs logun son n satırında 127.0.0.1 / ::1
+// kaynaklı isteklerin genel oranını ve yerel isteklerin belirgin olduğu logları döner.
+// Siteye özel loglar da sayılır: tünel arkasındaki bir site genel loga hiç yazmayabilir.
+func localShares(bases map[string]string, maxLogs, n int) (float64, []LocalSite) {
+	type cand struct {
+		path, site string
+		mod        time.Time
 	}
-	local := 0
-	for _, l := range lines {
-		ip, _, _ := strings.Cut(l, " ")
-		if ip == "127.0.0.1" || ip == "::1" {
-			local++
+	var cands []cand
+	for p, site := range bases {
+		fi, err := os.Stat(p)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			continue
+		}
+		cands = append(cands, cand{p, site, fi.ModTime()})
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if !cands[i].mod.Equal(cands[j].mod) {
+			return cands[i].mod.After(cands[j].mod)
+		}
+		return cands[i].path < cands[j].path
+	})
+	if len(cands) > maxLogs {
+		cands = cands[:maxLogs]
+	}
+	total, local := 0, 0
+	var sites []LocalSite
+	for _, c := range cands {
+		lines := tail(c.path, n)
+		l := 0
+		for _, x := range lines {
+			ip, _, _ := strings.Cut(x, " ")
+			if ip == "127.0.0.1" || ip == "::1" {
+				l++
+			}
+		}
+		total += len(lines)
+		local += l
+		if len(lines) >= localSiteMin {
+			if sh := float64(l) / float64(len(lines)) * 100; sh >= localSiteShare {
+				sites = append(sites, LocalSite{Site: c.site, Path: c.path, Share: sh, Lines: len(lines)})
+			}
 		}
 	}
-	return float64(local) / float64(len(lines)) * 100
+	sort.SliceStable(sites, func(i, j int) bool { return sites[i].Share > sites[j].Share })
+	if total == 0 {
+		return 0, sites
+	}
+	return float64(local) / float64(total) * 100, sites
 }
 
 // tail dosyanın son n satırını okur (en fazla 4 MB).

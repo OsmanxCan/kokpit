@@ -89,7 +89,7 @@ export function Terminal() {
   }
 
   return (
-    <div className={cn('flex flex-col gap-4', full ? 'fixed inset-0 z-50 bg-background p-3' : 'h-[calc(100dvh-7.5rem)] min-h-96')}>
+    <div className={cn('flex flex-col gap-4', full ? 'fixed inset-0 z-50 bg-background p-3' : 'h-[calc(var(--app-h)-3rem)] min-h-96')}>
       {!full && (
         <PageHeader
           title="Terminal"

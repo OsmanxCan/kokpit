@@ -99,15 +99,15 @@ function MonitorForm({ open, initial, onClose, onSaved }: { open: boolean; initi
             </div>
           </div>
         )}
-        <Tabs value={f.kind ?? 'http'} onChange={(v) => setF({ ...f, kind: v })}
+        <Tabs value={f.kind || 'http'} onChange={(v) => setF({ ...f, kind: v })}
           items={[{ id: 'http', label: 'Web sitesi' }, { id: 'oidc', label: 'Kimlik sağlayıcı (OIDC)' }]} />
         {f.kind === 'oidc' ? (
           <Field label="Issuer adresi" hint="Keşif belgesi (/.well-known/openid-configuration) okunur; issuer'ın aynı olduğu ve JWKS'te imza anahtarı bulunduğu kontrol edilir.">
-            <Input value={f.issuer || f.url} onChange={(e) => setF({ ...f, issuer: e.target.value, url: e.target.value })} placeholder="https://auth.example.com" autoFocus={!initial} />
+            <Input value={f.issuer || f.url} onChange={(e) => setF({ ...f, issuer: e.target.value, url: e.target.value })} placeholder="https://auth.example.com" autoFocus={!initial} autoCapitalize="none" autoCorrect="off" spellCheck={false} inputMode="url" />
           </Field>
         ) : (
           <Field label="Adres">
-            <Input value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://example.com/saglik" autoFocus={!initial} />
+            <Input value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://example.com/saglik" autoFocus={!initial} autoCapitalize="none" autoCorrect="off" spellCheck={false} inputMode="url" />
           </Field>
         )}
         <Field label="Ad" hint="Boş bırakırsan alan adı kullanılır">
@@ -145,14 +145,18 @@ function MonitorForm({ open, initial, onClose, onSaved }: { open: boolean; initi
 
 function DetailDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
   const [d, setD] = useState<UpDetail | null>(null)
+  const [err, setErr] = useState('')
   useEffect(() => {
-    setD(null)
-    if (id) api.get<UpDetail>(`/api/uptime/${id}`).then(setD).catch((e) => toast.err(e.message))
+    setD(null); setErr('')
+    if (!id) return
+    let alive = true
+    api.get<UpDetail>(`/api/uptime/${encodeURIComponent(id)}`).then((x) => { if (alive) setD(x) }).catch((e) => { if (alive) setErr((e as Error).message) })
+    return () => { alive = false }
   }, [id])
   const checks = d?.checks ?? []
   return (
-    <Dialog open={!!id} onClose={onClose} wide title={d?.name ?? 'Yükleniyor'} description={d?.url}>
-      {!d ? <Loading /> : (
+    <Dialog open={!!id} onClose={onClose} wide title={d?.name ?? (err ? 'Ayrıntılar açılamadı' : 'Yükleniyor')} description={d ? (d.kind === 'oidc' ? `OIDC · ${d.issuer || d.url}` : d.url) : undefined}>
+      {err ? <ErrorBox>{err}</ErrorBox> : !d ? <Loading /> : (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[['Son 24 saat', fmtPct(d.uptime24)], ['Son 7 gün', fmtPct(d.uptime7)], ['Son 30 gün', fmtPct(d.uptime30)], ['Ort. yanıt', d.avgMs ? `${d.avgMs} ms` : '—']].map(([l, v]) => (
@@ -174,9 +178,9 @@ function DetailDialog({ id, onClose }: { id: string | null; onClose: () => void 
           )}
           <div>
             <div className="mb-2 text-sm font-medium">Kesintiler</div>
-            {d.incidents.length === 0 ? <div className="text-sm text-muted-foreground">Kayıtlı kesinti yok.</div> : (
+            {(d.incidents ?? []).length === 0 ? <div className="text-sm text-muted-foreground">Kayıtlı kesinti yok.</div> : (
               <ul className="divide-y rounded-lg border text-sm">
-                {d.incidents.map((i) => (
+                {(d.incidents ?? []).map((i) => (
                   <li key={i.start} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                     <span className="flex items-center gap-2">
                       <Dot ok={i.end > 0} warn={false} />
@@ -285,7 +289,7 @@ export function Uptime() {
               <ul>
                 {data.map((m) => (
                   <li key={m.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t px-6 py-4">
-                    <button onClick={() => setDetail(m.id)} className="min-w-0 flex-1 basis-60 text-left cursor-pointer group">
+                    <button type="button" onClick={() => setDetail(m.id)} className="min-w-0 flex-1 basis-60 text-left cursor-pointer group">
                       <div className="flex items-center gap-2 font-medium">
                         <StatusDot s={m.status} />
                         <span className="truncate group-hover:underline underline-offset-4">{m.name}</span>
@@ -299,7 +303,7 @@ export function Uptime() {
                         {' · '}{m.url}
                       </div>
                     </button>
-                    <div className="w-full basis-full sm:basis-56 sm:w-56"><Strip bars={m.bars} /></div>
+                    <div className="w-full basis-full sm:basis-56 sm:w-56"><Strip bars={m.bars ?? []} /></div>
                     <div className="flex items-center gap-6 text-sm tabular-nums">
                       <div className="w-16 text-right"><div className="text-xs text-muted-foreground">24 saat</div>{fmtPct(m.uptime24)}</div>
                       <div className="w-16 text-right"><div className="text-xs text-muted-foreground">Yanıt</div>{m.status === 'up' && m.lastCheck ? (m.lastMs < 1 ? '<1 ms' : `${m.lastMs} ms`) : '—'}</div>

@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { CircleAlert, Lock, ShieldCheck } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
-import { Button, ErrorBox, Field, Input, Card } from '../components/ui'
+import { Button, Field, Input, Card, cn } from '../components/ui'
 import { Logo } from '../components/Layout'
 
 export function Login({ onDone }: { onDone: () => void }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [err, setErr] = useState<string | null>(null)
+  // blocked: hesap askıda veya çalışma alanı kapalı gibi, tekrar denemenin işe yaramadığı durumlar (403)
+  const [err, setErr] = useState<{ text: string; blocked: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const codeRef = useRef<HTMLInputElement>(null)
 
@@ -20,7 +21,7 @@ export function Login({ onDone }: { onDone: () => void }) {
       await api.post('/api/auth/login', { username, password, code })
       onDone()
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Sunucuya ulaşılamadı')
+      setErr(e instanceof ApiError ? { text: e.message, blocked: e.status === 403 } : { text: 'Sunucuya ulaşılamadı. İnternet bağlantını kontrol edip tekrar dene.', blocked: false })
       setCode('')
       codeRef.current?.focus()
     } finally {
@@ -58,7 +59,17 @@ export function Login({ onDone }: { onDone: () => void }) {
                 required
               />
             </Field>
-            {err && <ErrorBox>{err}</ErrorBox>}
+            {err && (
+              <div role="alert" className={cn('flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-sm',
+                err.blocked ? 'border-warning/40 bg-warning/10' : 'border-destructive/30 bg-destructive/10 text-destructive')}>
+                {err.blocked ? <Lock size={16} className="mt-0.5 shrink-0 text-warning" /> : <CircleAlert size={16} className="mt-0.5 shrink-0" />}
+                <div className="min-w-0">
+                  {err.blocked && <div className="font-medium">Giriş yapılamıyor</div>}
+                  <div className={err.blocked ? 'text-muted-foreground' : ''}>{err.text}</div>
+                  {err.blocked && <div className="mt-1 text-xs text-muted-foreground">Bu durum şifreden kaynaklanmıyor; panel yöneticisiyle iletişime geç.</div>}
+                </div>
+              </div>
+            )}
             <Button type="submit" variant="default" loading={busy} className="w-full mt-1">Giriş yap</Button>
           </form>
         </Card>

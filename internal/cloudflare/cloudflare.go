@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,6 +59,8 @@ type Client struct {
 	zones  []Zone
 	zoneAt time.Time
 	zerr   error
+
+	banning map[string]bool // şu an engellenmekte olan IP'ler (aynı IP için çift kural açılmasın)
 }
 
 func Open(dataDir string, token func() string) *Client {
@@ -90,8 +93,21 @@ type cfErr struct {
 
 // do Cloudflare API isteği yapar; result alanını out'a çözer.
 func (c *Client) do(ctx context.Context, token, method, path string, body any, out any) error {
+	_, err := c.doInfo(ctx, token, method, path, body, out)
+	return err
+}
+
+// resultInfo sayfalı yanıtlardaki sayfa bilgisi.
+type resultInfo struct {
+	Page       int `json:"page"`
+	TotalPages int `json:"total_pages"`
+}
+
+// doInfo do gibi; ayrıca sayfalama bilgisini (result_info) döner.
+func (c *Client) doInfo(ctx context.Context, token, method, path string, body any, out any) (resultInfo, error) {
+	var info resultInfo
 	if token == "" {
-		return ErrNoToken
+		return info, ErrNoToken
 	}
 	var rd io.Reader
 	if body != nil {
@@ -100,30 +116,56 @@ func (c *Client) do(ctx context.Context, token, method, path string, body any, o
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.API+path, rd)
 	if err != nil {
-		return err
+		return info, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("Cloudflare'e ulaşılamadı: %v", err)
+		return info, fmt.Errorf("Cloudflare'e ulaşılamadı: %v", err)
 	}
 	defer resp.Body.Close()
 	var r struct {
 		Success bool            `json:"success"`
 		Errors  []cfErr         `json:"errors"`
 		Result  json.RawMessage `json:"result"`
+		Info    *resultInfo     `json:"result_info"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r); err != nil {
-		return fmt.Errorf("Cloudflare yanıtı okunamadı (HTTP %d)", resp.StatusCode)
+		return info, fmt.Errorf("Cloudflare yanıtı okunamadı (HTTP %d)", resp.StatusCode)
 	}
 	if !r.Success {
-		return friendly(resp.StatusCode, r.Errors)
+		return info, &apiError{status: resp.StatusCode, err: friendly(resp.StatusCode, r.Errors)}
+	}
+	if r.Info != nil {
+		info = *r.Info
 	}
 	if out != nil {
-		return json.Unmarshal(r.Result, out)
+		return info, json.Unmarshal(r.Result, out)
 	}
-	return nil
+	return info, nil
+}
+
+// apiError Cloudflare'in başarısız yanıtı; HTTP durum kodunu da taşır.
+type apiError struct {
+	status int
+	err    error
+}
+
+func (e *apiError) Error() string { return e.err.Error() }
+func (e *apiError) Unwrap() error { return e.err }
+
+// notFound silinmek istenen kaynak Cloudflare'de zaten yok mu (elle silinmiş olabilir).
+func notFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ae *apiError
+	if errors.As(err, &ae) && ae.status == http.StatusNotFound {
+		return true
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "not found") || strings.Contains(m, "not_found") || strings.Contains(m, "could not be found")
 }
 
 func friendly(status int, errs []cfErr) error {
@@ -164,8 +206,11 @@ func (c *Client) Verify(ctx context.Context, token string) ([]Zone, error) {
 	return zs, nil
 }
 
+// maxZonePages listZones'un en fazla okuyacağı sayfa (50'şerden 1000 alan adı).
+const maxZonePages = 20
+
 func (c *Client) listZones(ctx context.Context, token string) ([]Zone, error) {
-	var raw []struct {
+	type rawZone struct {
 		ID     string `json:"id"`
 		Name   string `json:"name"`
 		Status string `json:"status"`
@@ -173,12 +218,19 @@ func (c *Client) listZones(ctx context.Context, token string) ([]Zone, error) {
 			Name string `json:"name"`
 		} `json:"plan"`
 	}
-	if err := c.do(ctx, token, "GET", "/zones?per_page=50", nil, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]Zone, 0, len(raw))
-	for _, z := range raw {
-		out = append(out, Zone{ID: z.ID, Name: z.Name, Status: z.Status, Plan: z.Plan.Name})
+	out := []Zone{}
+	for page := 1; page <= maxZonePages; page++ {
+		var raw []rawZone
+		info, err := c.doInfo(ctx, token, "GET", fmt.Sprintf("/zones?per_page=50&page=%d", page), nil, &raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, z := range raw {
+			out = append(out, Zone{ID: z.ID, Name: z.Name, Status: z.Status, Plan: z.Plan.Name})
+		}
+		if len(raw) == 0 || info.TotalPages <= page {
+			break
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -227,6 +279,7 @@ func (c *Client) BanIP(ip, reason string, hours int, by string) error {
 	if parsed == nil {
 		return errors.New("geçersiz IP")
 	}
+	ip = parsed.String() // 2001:DB8::5 ile 2001:db8::5 aynı engel sayılsın
 	c.mu.Lock()
 	for _, b := range c.st.Bans {
 		if b.IP == ip {
@@ -234,7 +287,20 @@ func (c *Client) BanIP(ip, reason string, hours int, by string) error {
 			return nil
 		}
 	}
+	if c.banning == nil {
+		c.banning = map[string]bool{}
+	}
+	if c.banning[ip] {
+		c.mu.Unlock()
+		return nil // aynı IP şu an başka bir istekle engelleniyor
+	}
+	c.banning[ip] = true
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.banning, ip)
+		c.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ids, err := c.zoneIDs(ctx)
@@ -276,6 +342,9 @@ func (c *Client) BanIP(ip, reason string, hours int, by string) error {
 }
 
 func (c *Client) UnbanIP(ip string) error {
+	if p := net.ParseIP(ip); p != nil {
+		ip = p.String()
+	}
 	c.mu.Lock()
 	var b *Ban
 	for i := range c.st.Bans {
@@ -291,13 +360,31 @@ func (c *Client) UnbanIP(ip string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var lastErr error
+	done := map[string]bool{}
 	for z, id := range b.Rules {
-		if err := c.do(ctx, c.Token(), "DELETE", "/zones/"+z+"/firewall/access_rules/rules/"+id, nil, nil); err != nil &&
-			!strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "could not be found") {
+		if err := c.do(ctx, c.Token(), "DELETE", "/zones/"+z+"/firewall/access_rules/rules/"+id, nil, nil); err != nil && !notFound(err) {
 			lastErr = err
+		} else {
+			done[z] = true
 		}
 	}
 	if lastErr != nil {
+		// silinebilenleri kayıttan düş; tekrar denemede sadece kalanlar silinsin
+		c.mu.Lock()
+		for i := range c.st.Bans {
+			if c.st.Bans[i].IP == ip {
+				// haritayı yerinde değiştirme: Bans() kopyaları aynı haritayı kilitsiz okuyor olabilir
+				left := map[string]string{}
+				for z, id := range c.st.Bans[i].Rules {
+					if !done[z] {
+						left[z] = id
+					}
+				}
+				c.st.Bans[i].Rules = left
+			}
+		}
+		c.saveLocked()
+		c.mu.Unlock()
 		return lastErr
 	}
 	c.mu.Lock()
@@ -504,12 +591,120 @@ func (c *Client) zoneFor(ctx context.Context, host string) (Zone, error) {
 	return best, nil
 }
 
-type dnsRecord struct {
+// Record bir DNS kaydı.
+type Record struct {
 	ID      string `json:"id"`
 	Type    string `json:"type"`
 	Name    string `json:"name"`
 	Content string `json:"content"`
 	Proxied bool   `json:"proxied"`
+	Comment string `json:"comment"`
+}
+
+type dnsRecord = Record
+
+// records alan adındaki host ile aynı isimdeki tüm kayıtları döner.
+func (c *Client) records(ctx context.Context, zoneID, host string) ([]Record, error) {
+	var l []Record
+	if err := c.do(ctx, c.Token(), "GET", "/zones/"+zoneID+"/dns_records?per_page=100&name="+url.QueryEscape(host), nil, &l); err != nil {
+		return nil, fmt.Errorf("%v (token'a Zone → DNS: Edit yetkisi ver)", err)
+	}
+	return l, nil
+}
+
+// FindRecords host'un ait olduğu bölgeyi ve aynı isimdeki DNS kayıtlarını döner.
+func (c *Client) FindRecords(host string) (zoneID string, recs []Record, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	z, err := c.zoneFor(ctx, host)
+	if err != nil {
+		return "", nil, err
+	}
+	recs, err = c.records(ctx, z.ID, host)
+	return z.ID, recs, err
+}
+
+// ConflictsA typ (A veya AAAA) türünde host → ip kaydı açmaya engel olan kayıtları döner:
+// aynı isimdeki CNAME (başka hiçbir kayıtla birlikte olamaz) ve aynı türde başka bir adrese
+// giden kayıtlar. Aynı adrese giden kayıt çakışma sayılmaz.
+func ConflictsA(recs []Record, typ, ip string) []Record {
+	var out []Record
+	for _, r := range recs {
+		switch {
+		case r.Type == "CNAME":
+			out = append(out, r)
+		case r.Type == typ && !sameIP(r.Content, ip):
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func sameIP(a, b string) bool {
+	x, y := net.ParseIP(a), net.ParseIP(b)
+	return x != nil && y != nil && x.Equal(y)
+}
+
+// EnsureA host için typ (A veya AAAA) türünde ip'ye giden bir kayıt oluşturur. Aynı kayıt
+// zaten varsa dokunmaz (created=false). Çakışan bir kayıt (CNAME veya başka adrese giden
+// aynı türde kayıt) varsa replace=false iken hata döner; replace=true iken çakışan kayıtlar
+// silinip yenisi oluşturulur.
+func (c *Client) EnsureA(host, typ, ip string, proxied bool, comment string, replace bool) (zoneID, recordID string, created bool, err error) {
+	if typ != "A" && typ != "AAAA" {
+		return "", "", false, errors.New("kayıt türü A veya AAAA olmalı")
+	}
+	p := net.ParseIP(ip)
+	if p == nil || (typ == "A") != (p.To4() != nil) {
+		return "", "", false, fmt.Errorf("%s kaydı için geçersiz IP: %s", typ, ip)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	z, err := c.zoneFor(ctx, host)
+	if err != nil {
+		return "", "", false, err
+	}
+	existing, err := c.records(ctx, z.ID, host)
+	if err != nil {
+		return "", "", false, err
+	}
+	conflicts := ConflictsA(existing, typ, ip)
+	if len(conflicts) == 0 {
+		for _, r := range existing {
+			if r.Type == typ && sameIP(r.Content, ip) {
+				return z.ID, r.ID, false, nil
+			}
+		}
+	}
+	if len(conflicts) > 0 && !replace {
+		return "", "", false, fmt.Errorf("%s için çakışan bir DNS kaydı var (%s → %s); üzerine yazılmadı. Değiştirmek için \"mevcut kaydı değiştir\" seçeneğini işaretle",
+			host, conflicts[0].Type, conflicts[0].Content)
+	}
+	for _, r := range conflicts {
+		if err := c.do(ctx, c.Token(), "DELETE", "/zones/"+z.ID+"/dns_records/"+r.ID, nil, nil); err != nil && !notFound(err) {
+			return "", "", false, fmt.Errorf("çakışan kayıt silinemedi (%s → %s): %v", r.Type, r.Content, err)
+		}
+	}
+	// çakışan kayıtlar silindiyse aynı adrese giden kayıt da kalmış olabilir
+	if len(conflicts) > 0 {
+		for _, r := range existing {
+			if r.Type == typ && sameIP(r.Content, ip) {
+				return z.ID, r.ID, false, nil
+			}
+		}
+	}
+	var rec Record
+	body := map[string]any{"type": typ, "name": host, "content": p.String(), "proxied": proxied, "ttl": 1, "comment": truncate(comment, 90)}
+	if err := c.do(ctx, c.Token(), "POST", "/zones/"+z.ID+"/dns_records", body, &rec); err != nil {
+		return "", "", false, fmt.Errorf("%v (token'a Zone → DNS: Edit yetkisi ver)", err)
+	}
+	return z.ID, rec.ID, true, nil
+}
+
+// SetProxied kaydın Cloudflare proxy'sini açar veya kapatır.
+func (c *Client) SetProxied(zoneID, recordID string, proxied bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return c.do(ctx, c.Token(), "PATCH", "/zones/"+zoneID+"/dns_records/"+recordID, map[string]any{"proxied": proxied}, nil)
 }
 
 // EnsureCNAME host için target'a giden, Cloudflare proxy'li bir CNAME kaydı oluşturur.
@@ -521,9 +716,9 @@ func (c *Client) EnsureCNAME(host, target, comment string) (zoneID, recordID str
 	if err != nil {
 		return "", "", false, err
 	}
-	var existing []dnsRecord
-	if err := c.do(ctx, c.Token(), "GET", "/zones/"+z.ID+"/dns_records?name="+host, nil, &existing); err != nil {
-		return "", "", false, fmt.Errorf("%v (token'a Zone → DNS: Edit yetkisi ver)", err)
+	existing, err := c.records(ctx, z.ID, host)
+	if err != nil {
+		return "", "", false, err
 	}
 	for _, r := range existing {
 		if r.Type == "CNAME" && strings.EqualFold(r.Content, target) {
@@ -546,7 +741,7 @@ func (c *Client) DeleteRecord(zoneID, recordID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	err := c.do(ctx, c.Token(), "DELETE", "/zones/"+zoneID+"/dns_records/"+recordID, nil, nil)
-	if err != nil && (strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "could not be found")) {
+	if notFound(err) {
 		return nil
 	}
 	return err

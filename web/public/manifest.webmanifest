@@ -1,0 +1,34 @@
+{
+  "id": "/",
+  "name": "Kokpit",
+  "short_name": "Kokpit",
+  "description": "Sunucun ve ekibin için kontrol paneli",
+  "lang": "tr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c1224",
+  "theme_color": "#0c1224",
+  "icons": [
+    { "src": "/uygulama-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/uygulama-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/uygulama-maske-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Sohbet", "url": "/sohbet", "icons": [{ "src": "/ikon/chat.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Dosyalarım", "url": "/dosyalarim", "icons": [{ "src": "/ikon/files.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Görevler", "url": "/gorevler", "icons": [{ "src": "/ikon/tasks.svg", "sizes": "any", "type": "image/svg+xml" }] }
+  ],
+  "share_target": {
+    "action": "/paylas",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [{ "name": "dosyalar", "accept": ["*/*"] }]
+    }
+  }
+}

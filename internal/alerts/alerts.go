@@ -32,6 +32,8 @@ type Engine struct {
 	highRAM  int
 	lastSSH  time.Time
 	pm2State map[string]string
+	// Push, nil değilse, tetiklenen olayı yöneticilere telefon bildirimi olarak gönderir.
+	Push func(level, title, body string)
 }
 
 func New(set *settings.Store, st *store.Store, sys *system.Collector, svc *services.Manager) *Engine {
@@ -112,7 +114,11 @@ func (e *Engine) Fire(eventID, key string, vars map[string]string) {
 	if ev.Telegram && s.Telegram.Token != "" && s.Telegram.ChatID != "" {
 		sent = SendTelegram(s.Telegram.Token, s.Telegram.ChatID, msg) == nil
 	}
-	e.st.AddAlert(def.Level, def.Name, settings.Plain(settings.Render(orDefault(ev.Template, def.Template), vars, e.host())), sent)
+	plain := settings.Plain(settings.Render(orDefault(ev.Template, def.Template), vars, e.host()))
+	e.st.AddAlert(def.Level, def.Name, plain, sent)
+	if e.Push != nil {
+		go e.Push(def.Level, def.Name, plain)
+	}
 }
 
 func orDefault(a, b string) string {

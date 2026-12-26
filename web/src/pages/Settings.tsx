@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import QRCode from 'qrcode'
 import {
-  SlidersHorizontal, Send, BellRing, Server, UserRound, Users, Check, RotateCcw, Copy, Trash2, Plus, KeyRound, ShieldCheck, Search,
-  PenLine, X, Bold, Italic, Code, Braces, Timer, FolderOpen, Lock, Cloud, ShieldAlert,
+  SlidersHorizontal, Send, BellRing, Server, UserRound, Users, Check, RotateCcw, Trash2, Plus, KeyRound, ShieldCheck, Search,
+  PenLine, Smartphone, X, Bold, Italic, Code, Braces, Timer, FolderOpen, Lock, Cloud, ShieldAlert, Database, ChevronDown,
 } from 'lucide-react'
-import { api, type CFEvent, type CFResp, type EventDef, type FileRoot, type SettingsT, type TelegramStatus, type UserT, type VarDef } from '../lib/api'
+import { api, type CFEvent, type CFResp, type EventDef, type FileRoot, type SettingsT, type TelegramStatus, type VarDef } from '../lib/api'
 import { usePoll } from '../lib/hooks'
+import { isAdmin, useMe } from '../lib/me'
+import { ProfileTab, SecurityTab } from './settings/Personal'
+import { DeviceTab } from './settings/Device'
+import { UsersTab } from './settings/Users'
+import { RolesTab } from './settings/Roles'
+import { WorkspaceTab } from './settings/Workspace'
 import { GrantDialog, RootDialog } from '../components/FolderAccess'
 import { dateTime } from '../lib/format'
 import {
@@ -14,18 +19,29 @@ import {
   ErrorBox, Loading, Dialog, Separator, toast, cn,
 } from '../components/ui'
 
-type TabId = 'genel' | 'telegram' | 'cloudflare' | 'bildirimler' | 'servisler' | 'dosyalar' | 'hesap' | 'kullanicilar'
+type TabId = 'profil' | 'guvenlik' | 'cihaz' | 'kullanicilar' | 'roller' | 'calisma-alani' | 'genel' | 'telegram' | 'cloudflare' | 'bildirimler' | 'servisler' | 'dosyalar'
 
-const tabs: { id: TabId; label: string; icon: typeof Send; desc: string }[] = [
-  { id: 'genel', label: 'Genel', icon: SlidersHorizontal, desc: 'Uyarı eşikleri, oturum ve güncelleme' },
-  { id: 'telegram', label: 'Telegram', icon: Send, desc: 'Bot bağlantısı' },
-  { id: 'bildirimler', label: 'Bildirimler', icon: BellRing, desc: 'Olaylar ve mesaj şablonları' },
-  { id: 'servisler', label: 'İzlenen servisler', icon: Server, desc: 'Çökünce haber verilecek servisler' },
-  { id: 'cloudflare', label: 'Cloudflare', icon: Cloud, desc: 'İsteğe bağlı: IP engelleme ve saldırı modu için API token' },
-  { id: 'dosyalar', label: 'Dosyalar ve terminal', icon: FolderOpen, desc: 'Dosya gezgininde açılabilen klasörler ve web terminali' },
-  { id: 'hesap', label: 'Hesabım', icon: UserRound, desc: 'Şifre ve iki adımlı doğrulama' },
-  { id: 'kullanicilar', label: 'Kullanıcılar', icon: Users, desc: 'Panele erişebilen kişiler' },
+interface TabDef { id: TabId; label: string; icon: typeof Send; desc: string; group: 'kisisel' | 'sistem' }
+
+const tabs: TabDef[] = [
+  { id: 'profil', label: 'Profil', icon: UserRound, desc: 'Adın, unvanın, iletişim bilgilerin ve profil fotoğrafın', group: 'kisisel' },
+  { id: 'guvenlik', label: 'Güvenlik', icon: KeyRound, desc: 'Şifre, iki adımlı doğrulama ve açık oturumlar', group: 'kisisel' },
+  { id: 'cihaz', label: 'Bu cihaz', icon: Smartphone, desc: 'Uygulama olarak yükleme ve telefon bildirimleri', group: 'kisisel' },
+  { id: 'kullanicilar', label: 'Kullanıcılar', icon: Users, desc: 'Panele erişebilen kişiler, davetler ve oturumlar', group: 'sistem' },
+  { id: 'roller', label: 'Roller', icon: ShieldCheck, desc: 'Hangi rolün hangi uygulamada ne yapabileceği', group: 'sistem' },
+  { id: 'calisma-alani', label: 'Çalışma alanı', icon: Database, desc: 'Ekip uygulamalarının verisini tutan veritabanı', group: 'sistem' },
+  { id: 'genel', label: 'Genel', icon: SlidersHorizontal, desc: 'Uyarı eşikleri, oturum ve güncelleme', group: 'sistem' },
+  { id: 'telegram', label: 'Telegram', icon: Send, desc: 'Bot bağlantısı', group: 'sistem' },
+  { id: 'bildirimler', label: 'Bildirimler', icon: BellRing, desc: 'Olaylar ve mesaj şablonları', group: 'sistem' },
+  { id: 'servisler', label: 'İzlenen servisler', icon: Server, desc: 'Çökünce haber verilecek servisler', group: 'sistem' },
+  { id: 'cloudflare', label: 'Cloudflare', icon: Cloud, desc: 'İsteğe bağlı: IP engelleme ve saldırı modu için API token', group: 'sistem' },
+  { id: 'dosyalar', label: 'Dosyalar ve terminal', icon: FolderOpen, desc: 'Dosya gezgininde açılabilen klasörler ve web terminali', group: 'sistem' },
 ]
+
+const groupLabel = { kisisel: 'Kişisel', sistem: 'Sistem' }
+
+// Eski bağlantılar (?sekme=hesap) yeni sekmelere yönlenir
+const aliases: Record<string, TabId> = { hesap: 'profil' }
 
 async function save(patch: object): Promise<SettingsT | null> {
   try {
@@ -45,53 +61,95 @@ async function save(patch: object): Promise<SettingsT | null> {
 
 export function Settings() {
   const [params, setParams] = useSearchParams()
-  const tab = (params.get('sekme') as TabId) || 'genel'
-  const { data, error, setData } = usePoll<SettingsT>('/api/settings')
-  const current = tabs.find((t) => t.id === tab) ?? tabs[0]
+  const { me } = useMe()
+  const admin = isAdmin(me)
+  const visible = tabs.filter((t) => admin || t.group === 'kisisel')
+  const raw = params.get('sekme') ?? ''
+  const wanted = aliases[raw] ?? (raw as TabId)
+  const current = visible.find((t) => t.id === wanted) ?? visible[0]
+  const tab = current.id
+  const pick = (id: TabId) => setParams({ sekme: id })
+  const groups = (['kisisel', 'sistem'] as const).map((g) => ({ g, items: visible.filter((t) => t.group === g) })).filter((x) => x.items.length)
 
   return (
     <div className="space-y-6">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Ayarlar</h1>
-        <p className="text-muted-foreground">Kokpit'in tüm ayarları burada. Değişiklikler kaydedildiği anda geçerli olur, yeniden başlatma gerekmez.</p>
+        <p className="text-muted-foreground">{admin
+          ? 'Kişisel ayarların ve Kokpit\'in sistem ayarları. Değişiklikler kaydedildiği anda geçerli olur.'
+          : 'Profilin ve hesabının güvenliği. Değişiklikler kaydedildiği anda geçerli olur.'}</p>
       </div>
       <Separator />
-      <div className="flex flex-col lg:flex-row gap-8">
-        <nav className="lg:w-56 shrink-0">
-          <ul className="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0">
-            {tabs.map((t) => (
-              <li key={t.id}>
-                <button
-                  onClick={() => setParams({ sekme: t.id })}
-                  className={cn('flex w-full items-center gap-2.5 h-9 px-3 rounded-md text-sm whitespace-nowrap transition-colors cursor-pointer',
-                    tab === t.id ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground')}
-                >
-                  <t.icon size={16} strokeWidth={1.75} /> {t.label}
-                </button>
-              </li>
-            ))}
-          </ul>
+      <div className="flex flex-col gap-6 lg:flex-row lg:gap-8">
+        {/* Telefonda: tek bir seçim kutusu (sekmeler yatay kaydırmaya sığmıyor) */}
+        <div className="lg:hidden">
+          <label htmlFor="ayar-sekme" className="sr-only">Bölüm</label>
+          <div className="relative">
+            <current.icon size={16} strokeWidth={1.75} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <select id="ayar-sekme" value={tab} onChange={(e) => pick(e.target.value as TabId)}
+              className="h-10 w-full appearance-none rounded-lg border border-input bg-transparent pl-9 pr-9 text-sm font-medium shadow-xs outline-none dark:bg-input/30 focus-visible:ring-[3px] focus-visible:ring-ring/40 [&_option]:bg-popover">
+              {groups.map(({ g, items }) => (
+                <optgroup key={g} label={groupLabel[g]}>
+                  {items.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          </div>
+        </div>
+        <nav className="hidden w-56 shrink-0 lg:block" aria-label="Ayar bölümleri">
+          {groups.map(({ g, items }) => (
+            <div key={g} className="mb-4">
+              <div className="flex h-8 items-center px-3 text-xs font-medium text-muted-foreground">{groupLabel[g]}</div>
+              <ul className="flex flex-col gap-1">
+                {items.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      onClick={() => pick(t.id)}
+                      aria-current={tab === t.id ? 'page' : undefined}
+                      className={cn('flex w-full items-center gap-2.5 h-9 px-3 rounded-md text-sm whitespace-nowrap transition-colors cursor-pointer',
+                        tab === t.id ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground')}
+                    >
+                      <t.icon size={16} strokeWidth={1.75} /> {t.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
         <div className="flex-1 min-w-0 max-w-3xl space-y-6">
           <div className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight">{current.label}</h2>
             <p className="text-sm text-muted-foreground">{current.desc}</p>
           </div>
-          {error && !data ? <ErrorBox>{error}</ErrorBox> : !data ? <Loading /> : (
-            <>
-              {tab === 'genel' && <GeneralTab s={data} onSaved={setData} />}
-              {tab === 'telegram' && <TelegramTab s={data} onSaved={setData} />}
-              {tab === 'bildirimler' && <EventsTab s={data} onSaved={setData} />}
-              {tab === 'servisler' && <ServicesTab onSaved={setData} />}
-              {tab === 'dosyalar' && <FilesTab s={data} onSaved={setData} />}
-              {tab === 'cloudflare' && <CloudflareTab />}
-              {tab === 'hesap' && <AccountTab />}
-              {tab === 'kullanicilar' && <UsersTab />}
-            </>
-          )}
+          {tab === 'profil' && <ProfileTab />}
+          {tab === 'guvenlik' && <SecurityTab />}
+          {tab === 'cihaz' && <DeviceTab />}
+          {tab === 'kullanicilar' && <UsersTab />}
+          {tab === 'roller' && <RolesTab />}
+          {tab === 'calisma-alani' && <WorkspaceTab />}
+          {tab === 'cloudflare' && <CloudflareTab />}
+          {['genel', 'telegram', 'bildirimler', 'servisler', 'dosyalar'].includes(tab) && <SystemSettings tab={tab} />}
         </div>
       </div>
     </div>
+  )
+}
+
+// Sunucu ayarları (/api/settings) sadece bu sekmelerde ve sadece yöneticiye yüklenir
+function SystemSettings({ tab }: { tab: TabId }) {
+  const { data, error, setData } = usePoll<SettingsT>('/api/settings')
+  if (error && !data) return <ErrorBox>{error}</ErrorBox>
+  if (!data) return <Loading />
+  return (
+    <>
+      {tab === 'genel' && <GeneralTab s={data} onSaved={setData} />}
+      {tab === 'telegram' && <TelegramTab s={data} onSaved={setData} />}
+      {tab === 'bildirimler' && <EventsTab s={data} onSaved={setData} />}
+      {tab === 'servisler' && <ServicesTab onSaved={setData} />}
+      {tab === 'dosyalar' && <FilesTab s={data} onSaved={setData} />}
+    </>
   )
 }
 
@@ -106,6 +164,7 @@ function CloudflareTab() {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState('')
   const [events, setEvents] = useState<{ zone: string; list: CFEvent[] | null; err: string } | null>(null)
+  const evReq = useRef(0)
 
   async function saveToken() {
     setBusy('token')
@@ -121,11 +180,15 @@ function CloudflareTab() {
   }
   async function attack(id: string, on: boolean) {
     setBusy(id)
-    try { await api.post(`/api/cloudflare/zones/${id}/attack`, { on }); toast.ok(on ? 'Under Attack modu açıldı' : 'Under Attack modu kapatıldı'); reload() } catch (e) { toast.err((e as Error).message) } finally { setBusy('') }
+    try { await api.post(`/api/cloudflare/zones/${encodeURIComponent(id)}/attack`, { on }); toast.ok(on ? 'Under Attack modu açıldı' : 'Under Attack modu kapatıldı'); reload() } catch (e) { toast.err((e as Error).message) } finally { setBusy('') }
   }
   async function showEvents(zone: string, name: string) {
+    const n = ++evReq.current // pencere kapatılıp başka alan adı açıldıysa eski yanıtı yok say
     setEvents({ zone: name, list: null, err: '' })
-    try { setEvents({ zone: name, list: await api.get<CFEvent[]>(`/api/cloudflare/zones/${zone}/events`), err: '' }) } catch (e) { setEvents({ zone: name, list: [], err: (e as Error).message }) }
+    try {
+      const list = await api.get<CFEvent[] | null>(`/api/cloudflare/zones/${encodeURIComponent(zone)}/events`)
+      if (n === evReq.current) setEvents({ zone: name, list: list ?? [], err: '' })
+    } catch (e) { if (n === evReq.current) setEvents({ zone: name, list: [], err: (e as Error).message }) }
   }
   async function unban(ip: string) {
     try { await api.del(`/api/cloudflare/bans/${encodeURIComponent(ip)}`); toast.ok(`${ip} engeli kaldırıldı`); reload() } catch (e) { toast.err((e as Error).message) }
@@ -141,7 +204,8 @@ function CloudflareTab() {
           action={data.enabled ? <Tag tone="yesil"><Check size={12} /> Bağlı</Tag> : <Tag>Kapalı</Tag>} />
         <CardContent className="space-y-4">
           <Field label="Token" hint={data.enabled ? <>Kayıtlı: <span className="font-mono">{data.masked}</span>. Değiştirmek için yenisini gir.</> : 'Kaydetmeden önce Cloudflare\'de doğrulanır.'}>
-            <Input type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value.trim())} className="font-mono" placeholder="Cloudflare API token" />
+            <Input type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value.trim())}
+              onKeyDown={(e) => { if (e.key === 'Enter' && token.length >= 20 && !busy) saveToken() }} className="font-mono" placeholder="Cloudflare API token" />
           </Field>
           {data.error && <ErrorBox>{data.error}</ErrorBox>}
         </CardContent>
@@ -150,6 +214,10 @@ function CloudflareTab() {
           <Button variant="default" onClick={saveToken} loading={busy === 'token'} disabled={token.length < 20}>Doğrula ve kaydet</Button>
         </CardFooter>
       </Card>
+
+      {data.enabled && !data.error && (data.zones?.length ?? 0) === 0 && (
+        <Alert tone="amber" title="Alan adı bulunamadı">Token'ın erişebildiği bir alan adı yok. Token'ı oluştururken Zone Resources kısmında alan adını seçtiğinden emin ol.</Alert>
+      )}
 
       {data.enabled && (data.zones?.length ?? 0) > 0 && (
         <Card>
@@ -176,7 +244,7 @@ function CloudflareTab() {
         </Card>
       )}
 
-      {data.bans.length > 0 && (
+      {(data.bans ?? []).length > 0 && (
         <Card>
           <CardHeader title="Cloudflare'de engellenen IP'ler" description="Süresi dolanlar kendiliğinden kaldırılır." />
           <CardContent className="px-0 pb-0">
@@ -219,12 +287,12 @@ function CloudflareTab() {
           <ul className="max-h-[60vh] divide-y overflow-y-auto rounded-lg border text-xs">
             {events.list.map((e, i) => (
               <li key={i} className="flex items-center gap-3 px-3 py-1.5">
-                <span className="w-12 shrink-0 text-muted-foreground">{new Date(e.time).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</span>
+                <span className="w-12 shrink-0 text-muted-foreground" title={new Date(e.time).toLocaleString('tr-TR')}>{new Date(e.time).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</span>
                 <Tag tone={e.action === 'block' ? 'kirmizi' : 'amber'}>{e.action}</Tag>
                 <span className="w-28 shrink-0 truncate font-mono">{e.ip}</span>
                 <span className="w-8 shrink-0">{e.country}</span>
-                <span className="min-w-0 flex-1 truncate font-mono" title={e.path}>{e.host}{e.path}</span>
-                <span className="shrink-0 text-muted-foreground">{e.source}</span>
+                <span className="min-w-0 flex-1 truncate font-mono" title={`${e.host}${e.path}${e.ua ? `\n${e.ua}` : ''}`}>{e.host}{e.path}</span>
+                <span className="hidden shrink-0 text-muted-foreground sm:inline">{e.source}</span>
               </li>
             ))}
           </ul>
@@ -818,205 +886,6 @@ function ServicesTab({ onSaved }: { onSaved: (s: SettingsT) => void }) {
         <Button variant="ghost" disabled={!dirty} onClick={() => setSel(null)}>Vazgeç</Button>
         <Button variant="default" onClick={submit} loading={busy} disabled={!dirty}>Kaydet</Button>
       </CardFooter>
-    </Card>
-  )
-}
-
-// ======================================================================= Hesap ve kullanıcılar
-
-function QR({ url }: { url: string }) {
-  const [src, setSrc] = useState('')
-  useEffect(() => { QRCode.toDataURL(url, { margin: 1, width: 360, errorCorrectionLevel: 'M' }).then(setSrc) }, [url])
-  return src ? <img src={src} alt="2FA QR kodu" className="size-44 rounded-lg bg-white p-2 border" /> : <div className="size-44 rounded-lg bg-muted animate-pulse" />
-}
-
-// TwoFASetup QR'ı gösterir, kodu ve onay şifresini alır.
-function TwoFASetup({ username, password, onDone, submitLabel }: { username: string; password?: string; onDone: () => void; submitLabel: string }) {
-  const [secret, setSecret] = useState<{ secret: string; url: string } | null>(null)
-  const [code, setCode] = useState('')
-  const [current, setCurrent] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-
-  useEffect(() => {
-    api.post<{ secret: string; url: string }>('/api/users/2fa', { username }).then(setSecret).catch((e) => setErr(e.message))
-  }, [username])
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault()
-    setBusy(true)
-    setErr(null)
-    try {
-      await api.post('/api/users', { username, password: password ?? '', code, currentPassword: current })
-      onDone()
-    } catch (e) {
-      setErr((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (!secret) return err ? <ErrorBox>{err}</ErrorBox> : <Loading />
-  const grouped = secret.secret.match(/.{1,4}/g)?.join(' ')
-
-  return (
-    <form onSubmit={submit} className="space-y-5">
-      <div className="flex flex-col sm:flex-row gap-5 items-start">
-        <QR url={secret.url} />
-        <div className="space-y-3 text-sm min-w-0">
-          <p className="text-muted-foreground">Aegis, 2FAS veya Google Authenticator ile QR kodu okut.</p>
-          <div>
-            <div className="text-xs text-muted-foreground mb-1">QR okunmazsa elle gir</div>
-            <button type="button" onClick={() => { navigator.clipboard?.writeText(secret.secret); toast.ok('Anahtar kopyalandı') }}
-              className="inline-flex items-center gap-2 rounded-md border bg-muted/50 px-2.5 py-1.5 font-mono text-xs break-all text-left hover:bg-accent cursor-pointer">
-              {grouped} <Copy size={12} className="shrink-0" />
-            </button>
-          </div>
-        </div>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Uygulamadaki 6 haneli kod">
-          <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} className="font-mono tracking-[0.3em] text-center" required />
-        </Field>
-        <Field label="Senin mevcut şifren" hint="Onay için">
-          <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
-        </Field>
-      </div>
-      {err && <ErrorBox>{err}</ErrorBox>}
-      <div className="flex justify-end">
-        <Button type="submit" variant="default" loading={busy} disabled={code.length !== 6 || !current}>{submitLabel}</Button>
-      </div>
-    </form>
-  )
-}
-
-function AccountTab() {
-  const me = usePoll<{ username: string }>('/api/auth/me')
-  const [cur, setCur] = useState('')
-  const [nw, setNw] = useState('')
-  const [nw2, setNw2] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [reset2fa, setReset2fa] = useState(false)
-
-  async function changePw(e: React.FormEvent) {
-    e.preventDefault()
-    if (nw !== nw2) return toast.err('Yeni şifreler eşleşmiyor')
-    setBusy(true)
-    try {
-      await api.post('/api/account/password', { current: cur, new: nw })
-      toast.ok('Şifren değiştirildi. Diğer cihazlardaki oturumların kapatıldı.')
-      setCur(''); setNw(''); setNw2('')
-    } catch (e) {
-      toast.err((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const strength = nw.length === 0 ? 0 : nw.length < 12 ? 1 : nw.length < 16 ? 2 : 3
-
-  return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader title="Şifre" description="Değiştirdiğinde diğer cihazlardaki oturumların kapanır." />
-        <form onSubmit={changePw}>
-          <CardContent className="grid gap-4 max-w-md">
-            <Field label="Mevcut şifre"><Input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} required /></Field>
-            <Field label="Yeni şifre" hint="En az 12 karakter. Uzun bir cümle hatırlaması kolay ve güçlüdür.">
-              <Input type="password" autoComplete="new-password" value={nw} onChange={(e) => setNw(e.target.value)} required />
-              <div className="flex gap-1 mt-1" aria-hidden>
-                {[1, 2, 3].map((i) => <div key={i} className={cn('h-1 flex-1 rounded-full', strength >= i ? ['', 'bg-destructive', 'bg-warning', 'bg-success'][strength] : 'bg-muted')} />)}
-              </div>
-            </Field>
-            <Field label="Yeni şifre (tekrar)"><Input type="password" autoComplete="new-password" value={nw2} onChange={(e) => setNw2(e.target.value)} required aria-invalid={!!nw2 && nw !== nw2} /></Field>
-          </CardContent>
-          <CardFooter className="justify-end">
-            <Button type="submit" variant="default" loading={busy} disabled={!cur || nw.length < 12 || nw !== nw2}><KeyRound size={14} /> Şifreyi değiştir</Button>
-          </CardFooter>
-        </form>
-      </Card>
-
-      <Card>
-        <CardHeader title="İki adımlı doğrulama (2FA)" description="Telefonunu değiştirdiysen veya authenticator uygulamasını yeniden kurduysan buradan yeni bir QR oluştur."
-          action={<Tag tone="yesil"><ShieldCheck size={12} /> Açık</Tag>} />
-        <CardContent>
-          {reset2fa && me.data ? (
-            <TwoFASetup username={me.data.username} submitLabel="Yeni 2FA'yı etkinleştir" onDone={() => { toast.ok('2FA yenilendi. Artık yeni koddan giriş yapacaksın.'); setReset2fa(false) }} />
-          ) : (
-            <div className="flex items-center justify-between gap-4">
-              <p className="text-sm text-muted-foreground">Yeni kodu onaylayana kadar eskisi çalışmaya devam eder.</p>
-              <Button onClick={() => setReset2fa(true)}>2FA'yı yeniden kur</Button>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
-function UsersTab() {
-  const { data, error, reload } = usePoll<{ users: UserT[]; me: string }>('/api/users')
-  const [adding, setAdding] = useState(false)
-  const [name, setName] = useState('')
-  const [pw, setPw] = useState('')
-  const [step, setStep] = useState<1 | 2>(1)
-  const [del, setDel] = useState<string | null>(null)
-  const [delPw, setDelPw] = useState('')
-
-  function closeAdd() { setAdding(false); setStep(1); setName(''); setPw('') }
-
-  async function remove() {
-    try {
-      await fetch(`/api/users/${encodeURIComponent(del!)}`, {
-        method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Panel': '1' },
-        body: JSON.stringify({ currentPassword: delPw }),
-      }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error) })
-      toast.ok(`${del} silindi`)
-      setDel(null); setDelPw(''); reload()
-    } catch (e) {
-      toast.err((e as Error).message)
-    }
-  }
-
-  if (error && !data) return <ErrorBox>{error}</ErrorBox>
-  if (!data) return <Loading />
-
-  return (
-    <Card>
-      <CardHeader title={`${data.users.length} kullanıcı`} description="Her kullanıcının kendi şifresi ve 2FA'sı vardır. Hepsinin yetkisi aynıdır."
-        action={<Button size="sm" onClick={() => setAdding(true)}><Plus size={14} /> Kullanıcı ekle</Button>} />
-      <div className="border-t divide-y">
-        {data.users.map((u) => (
-          <div key={u.username} className="flex items-center gap-3 px-5 py-3">
-            <div className="grid size-8 place-items-center rounded-full bg-muted text-xs font-semibold">{u.username.slice(0, 2).toUpperCase()}</div>
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium flex items-center gap-2">{u.username} {u.username === data.me && <Tag>sen</Tag>}</div>
-              <div className="text-xs text-muted-foreground">Eklendi {dateTime(u.createdAt)} · son değişiklik {dateTime(u.updatedAt)}</div>
-            </div>
-            {u.username !== data.me && <Button variant="ghost" size="icon" onClick={() => setDel(u.username)} aria-label={`${u.username} kullanıcısını sil`}><Trash2 size={15} /></Button>}
-          </div>
-        ))}
-      </div>
-
-      <Dialog open={adding} onClose={closeAdd} title="Kullanıcı ekle" wide={step === 2}
-        description={step === 1 ? 'Yeni kullanıcı panelde senin kadar yetkili olur.' : `${name} için 2FA kurulumu. QR'ı yeni kullanıcının telefonuyla okutun.`}
-        footer={step === 1 ? <><Button variant="ghost" onClick={closeAdd}>Vazgeç</Button><Button variant="default" disabled={!/^[A-Za-z0-9._-]{3,32}$/.test(name) || pw.length < 12} onClick={() => setStep(2)}>Devam</Button></> : undefined}>
-        {step === 1 ? (
-          <div className="grid gap-4">
-            <Field label="Kullanıcı adı" hint="3–32 karakter: harf, rakam, nokta, tire"><Input value={name} onChange={(e) => setName(e.target.value.trim())} autoFocus /></Field>
-            <Field label="Şifre" hint="En az 12 karakter"><Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
-          </div>
-        ) : (
-          <TwoFASetup username={name} password={pw} submitLabel="Kullanıcıyı oluştur" onDone={() => { toast.ok(`${name} eklendi`); closeAdd(); reload() }} />
-        )}
-      </Dialog>
-
-      <Dialog open={!!del} onClose={() => { setDel(null); setDelPw('') }} title={`${del} silinsin mi?`}
-        description="Bu kullanıcının tüm oturumları kapanır ve bir daha giriş yapamaz."
-        footer={<><Button variant="ghost" onClick={() => setDel(null)}>Vazgeç</Button><Button variant="destructive" disabled={!delPw} onClick={remove}>Sil</Button></>}>
-        <Field label="Onay için şifren"><Input type="password" autoComplete="current-password" value={delPw} onChange={(e) => setDelPw(e.target.value)} autoFocus /></Field>
-      </Dialog>
     </Card>
   )
 }

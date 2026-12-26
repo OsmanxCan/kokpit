@@ -72,9 +72,23 @@ func Get() Status {
 		s.Incoming, s.Outgoing, s.Routed = m[1], m[2], m[3]
 	}
 	numbered, _ := execx.Run("ufw", "status", "numbered")
-	sshStr := strconv.Itoa(s.SSHPort)
+	s.Rules, s.SSHAllowed = ParseNumbered(numbered, s.SSHPort)
+	if rollbackAt > time.Now().Unix() {
+		if out, _ := execx.Run("systemctl", "is-active", rollbackUnit+".timer"); strings.TrimSpace(out) == "active" {
+			s.Rollback = rollbackAt
+		}
+	}
+	return s
+}
+
+// ParseNumbered `ufw status numbered` çıktısındaki kuralları sırasıyla okur. sshPort'a
+// herkesten izin veren bir kural varsa ikinci değer true olur.
+func ParseNumbered(numbered string, sshPort int) ([]Rule, bool) {
+	rules := []Rule{}
+	sshAllowed := false
+	sshStr := strconv.Itoa(sshPort)
 	for _, l := range strings.Split(numbered, "\n") {
-		m := ruleRe.FindStringSubmatch(strings.TrimRight(l, " "))
+		m := ruleRe.FindStringSubmatch(strings.TrimRight(l, " \r"))
 		if m == nil {
 			continue
 		}
@@ -93,18 +107,13 @@ func Get() Status {
 			if (p == sshStr || p == "OpenSSH") && (strings.HasPrefix(r.Action, "ALLOW") || strings.HasPrefix(r.Action, "LIMIT")) {
 				r.SSH = true
 				if strings.HasPrefix(r.From, "Anywhere") {
-					s.SSHAllowed = true
+					sshAllowed = true
 				}
 			}
 		}
-		s.Rules = append(s.Rules, r)
+		rules = append(rules, r)
 	}
-	if rollbackAt > time.Now().Unix() {
-		if out, _ := execx.Run("systemctl", "is-active", rollbackUnit+".timer"); strings.TrimSpace(out) == "active" {
-			s.Rollback = rollbackAt
-		}
-	}
-	return s
+	return rules, sshAllowed
 }
 
 // NewRule yeni bir kural isteği.

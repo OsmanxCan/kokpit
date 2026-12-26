@@ -16,14 +16,19 @@ import (
 	"time"
 
 	"github.com/OsmanxCan/kokpit/internal/alerts"
+	"github.com/OsmanxCan/kokpit/internal/attachments"
+	"github.com/OsmanxCan/kokpit/internal/chat"
 	"github.com/OsmanxCan/kokpit/internal/cloudflare"
 	"github.com/OsmanxCan/kokpit/internal/config"
+	"github.com/OsmanxCan/kokpit/internal/dbapp"
 	"github.com/OsmanxCan/kokpit/internal/deploy"
 	"github.com/OsmanxCan/kokpit/internal/geoip"
 	"github.com/OsmanxCan/kokpit/internal/logrules"
+	"github.com/OsmanxCan/kokpit/internal/myfiles"
 	"github.com/OsmanxCan/kokpit/internal/nginx"
 	"github.com/OsmanxCan/kokpit/internal/ports"
 	"github.com/OsmanxCan/kokpit/internal/portscan"
+	"github.com/OsmanxCan/kokpit/internal/roles"
 	"github.com/OsmanxCan/kokpit/internal/security"
 	"github.com/OsmanxCan/kokpit/internal/services"
 	"github.com/OsmanxCan/kokpit/internal/settings"
@@ -34,6 +39,8 @@ import (
 	"github.com/OsmanxCan/kokpit/internal/update"
 	"github.com/OsmanxCan/kokpit/internal/uptime"
 	"github.com/OsmanxCan/kokpit/internal/weblog"
+	"github.com/OsmanxCan/kokpit/internal/webpush"
+	"github.com/OsmanxCan/kokpit/internal/workspace"
 )
 
 type Server struct {
@@ -58,6 +65,21 @@ type Server struct {
 	Rules  *logrules.Engine
 	BanAny func(ip, reason string, hours int, action, by string) (string, error)
 	Wizard *sitewizard.Wizard
+	DB     *dbapp.App
+	// Roles 0.7 rolleri (nil olsa da hazır roller çalışır).
+	Roles *roles.Store
+	// WorkspaceReady çalışma alanı veritabanı hazır mı (çalışma alanı modülü bağlar).
+	WorkspaceReady func() bool
+	// WS çalışma alanı veritabanı ve bildirimler (nil olabilir).
+	WS *workspace.Manager
+	// Att not ve görev ekleri (attStore() ile oluşturulur; notes_api.go).
+	Att *attachments.Attachments
+	// Files kişisel dosyalar (filesSvc() ile oluşturulur; myfiles_api.go).
+	Files *myfiles.Service
+	// Chat Sohbet servisi ve gerçek zamanlı Hub'ı (chatService() ile oluşturulur; chat_api.go).
+	Chat *chat.Service
+	// Push telefon bildirimleri (nil olabilir; push_api.go).
+	Push *webpush.Service
 }
 
 func New(cfg *config.Config, st *store.Store, set *settings.Store, sys *system.Collector, svc *services.Manager,
@@ -98,124 +120,199 @@ func securityHeaders(next http.Handler) http.Handler {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	// Yetki sarmalayıcıları. Varsayılan: yeni bir sunucu rotası adm ile eklenir.
+	// a: herhangi bir aktif kullanıcı (sadece kendi hesabı / ortak bilgiler); adm: Yönetici.
+	// Rota yetkilendirmesi route_auth_test.go'da bütün rotalar gezilerek doğrulanır.
 	a := s.requireAuth
+	adm := s.requireAdmin
+	if s.WS != nil && s.st != nil { // kullanıcı kimliği taşıması (migration 6) için dizin
+		s.WS.SetUserDirectory(s.st.UserIDs)
+	}
 
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", a(s.handleLogout))
 	mux.HandleFunc("GET /api/auth/me", a(s.handleMe))
 	mux.HandleFunc("GET /api/auth/sessions", a(s.handleSessions))
 	mux.HandleFunc("POST /api/auth/sessions/kill-others", a(s.handleKillSessions))
+	mux.HandleFunc("DELETE /api/auth/sessions/{id}", a(s.handleSessionDelete))
 
-	mux.HandleFunc("GET /api/overview", a(s.handleOverview))
-	mux.HandleFunc("GET /api/system", a(s.handleSystem))
-	mux.HandleFunc("GET /api/system/history", a(s.handleHistory))
-	mux.HandleFunc("GET /api/system/stream", a(s.handleStream))
+	// Kendi hesabı (her aktif kullanıcı)
+	mux.HandleFunc("PUT /api/me/profile", a(s.handleMeProfile))
+	mux.HandleFunc("PUT /api/me/desktop", a(s.handleMeDesktop))
+	s.pushRoutes(mux, a)
+	mux.HandleFunc("GET /api/me/wallpaper", a(s.handleMeWallpaper))
+	mux.HandleFunc("POST /api/me/wallpaper", a(s.handleMeWallpaperUpload))
+	mux.HandleFunc("DELETE /api/me/wallpaper", a(s.handleMeWallpaperDelete))
+	mux.HandleFunc("POST /api/me/avatar", a(s.handleMeAvatar))
+	mux.HandleFunc("DELETE /api/me/avatar", a(s.handleMeAvatarDelete))
+	mux.HandleFunc("POST /api/me/password", a(s.handleMePassword))
+	mux.HandleFunc("POST /api/me/2fa/start", a(s.handleMe2FAStart))
+	mux.HandleFunc("POST /api/me/2fa/confirm", a(s.handleMe2FAConfirm))
+	mux.HandleFunc("GET /api/avatars/{username}", a(s.handleAvatar))
+	mux.HandleFunc("GET /api/apps", a(s.handleApps))
+	mux.HandleFunc("GET /api/contacts", s.requireApp(roles.AppContacts, roles.View, s.handleContacts))
 
-	mux.HandleFunc("GET /api/services", a(s.handleServices))
-	mux.HandleFunc("POST /api/services/{kind}/{name}/{action}", a(s.handleServiceAction))
-	mux.HandleFunc("GET /api/services/{kind}/{name}/logs", a(s.handleLogs))
+	// Davet (oturumsuz; hatalı denemeler giriş sayacıyla sınırlanır)
+	mux.HandleFunc("GET /api/invite/{token}", s.handleInviteGet)
+	mux.HandleFunc("POST /api/invite/{token}/start", s.handleInviteStart)
+	mux.HandleFunc("POST /api/invite/{token}/complete", s.handleInviteComplete)
 
-	mux.HandleFunc("GET /api/nginx", a(s.handleNginx))
-	mux.HandleFunc("GET /api/nginx/remote-cert", a(s.handleRemoteCert))
-	mux.HandleFunc("POST /api/nginx/{action}", a(s.handleNginxAction))
+	mux.HandleFunc("GET /api/overview", adm(s.handleOverview))
+	mux.HandleFunc("GET /api/system", adm(s.handleSystem))
+	mux.HandleFunc("GET /api/system/history", adm(s.handleHistory))
+	mux.HandleFunc("GET /api/system/stream", adm(s.handleStream))
 
-	mux.HandleFunc("GET /api/security", a(s.handleSecurity))
-	mux.HandleFunc("POST /api/security/ban", a(s.handleBan))
+	mux.HandleFunc("GET /api/services", adm(s.handleServices))
+	mux.HandleFunc("POST /api/services/{kind}/{name}/{action}", adm(s.handleServiceAction))
+	mux.HandleFunc("GET /api/services/{kind}/{name}/logs", adm(s.handleLogs))
 
-	mux.HandleFunc("GET /api/uptime", a(s.handleUptimeList))
-	mux.HandleFunc("GET /api/uptime/suggest", a(s.handleUptimeSuggest))
-	mux.HandleFunc("POST /api/uptime", a(s.handleUptimeAdd))
-	mux.HandleFunc("GET /api/uptime/{id}", a(s.handleUptimeDetail))
-	mux.HandleFunc("PUT /api/uptime/{id}", a(s.handleUptimeUpdate))
-	mux.HandleFunc("DELETE /api/uptime/{id}", a(s.handleUptimeDelete))
-	mux.HandleFunc("POST /api/uptime/{id}/check", a(s.handleUptimeCheck))
+	mux.HandleFunc("GET /api/nginx", adm(s.handleNginx))
+	mux.HandleFunc("GET /api/nginx/remote-cert", adm(s.handleRemoteCert))
+	mux.HandleFunc("POST /api/nginx/{action}", adm(s.handleNginxAction))
+	mux.HandleFunc("GET /api/nginx/default-site", adm(s.handleNginxDefaultPlan))
+	mux.HandleFunc("POST /api/nginx/default-site", adm(s.handleNginxDefaultApply))
+	mux.HandleFunc("DELETE /api/nginx/default-site", adm(s.handleNginxDefaultRemove))
 
-	mux.HandleFunc("GET /api/security/attacks", a(s.handleAttacks))
-	mux.HandleFunc("GET /api/security/scans", a(s.handleScans))
-	mux.HandleFunc("POST /api/security/bans", a(s.handleScanBan))
-	mux.HandleFunc("DELETE /api/security/bans/{ip}", a(s.handleScanUnban))
-	mux.HandleFunc("GET /api/security/ports", a(s.handlePorts))
+	mux.HandleFunc("GET /api/security", adm(s.handleSecurity))
+	mux.HandleFunc("POST /api/security/ban", adm(s.handleBan))
 
-	mux.HandleFunc("GET /api/web/report", a(s.handleWebReport))
-	mux.HandleFunc("POST /api/web/realip", a(s.handleRealIPApply))
-	mux.HandleFunc("DELETE /api/web/realip", a(s.handleRealIPRemove))
-	mux.HandleFunc("POST /api/web/ban", a(s.handleWebBan))
+	mux.HandleFunc("GET /api/uptime", adm(s.handleUptimeList))
+	mux.HandleFunc("GET /api/uptime/suggest", adm(s.handleUptimeSuggest))
+	mux.HandleFunc("POST /api/uptime", adm(s.handleUptimeAdd))
+	mux.HandleFunc("GET /api/uptime/{id}", adm(s.handleUptimeDetail))
+	mux.HandleFunc("PUT /api/uptime/{id}", adm(s.handleUptimeUpdate))
+	mux.HandleFunc("DELETE /api/uptime/{id}", adm(s.handleUptimeDelete))
+	mux.HandleFunc("POST /api/uptime/{id}/check", adm(s.handleUptimeCheck))
 
-	mux.HandleFunc("GET /api/cloudflare", a(s.handleCF))
-	mux.HandleFunc("POST /api/cloudflare/token", a(s.handleCFToken))
-	mux.HandleFunc("DELETE /api/cloudflare/token", a(s.handleCFTokenDelete))
-	mux.HandleFunc("POST /api/cloudflare/zones/{id}/attack", a(s.handleCFAttack))
-	mux.HandleFunc("GET /api/cloudflare/zones/{id}/events", a(s.handleCFEvents))
-	mux.HandleFunc("DELETE /api/cloudflare/bans/{ip}", a(s.handleCFUnban))
+	mux.HandleFunc("GET /api/security/attacks", adm(s.handleAttacks))
+	mux.HandleFunc("GET /api/security/scans", adm(s.handleScans))
+	mux.HandleFunc("POST /api/security/bans", adm(s.handleScanBan))
+	mux.HandleFunc("DELETE /api/security/bans/{ip}", adm(s.handleScanUnban))
+	mux.HandleFunc("GET /api/security/ports", adm(s.handlePorts))
 
-	mux.HandleFunc("GET /api/sitewizard", a(s.handleWizard))
-	mux.HandleFunc("POST /api/sitewizard/preview", a(s.handleWizardPreview))
-	mux.HandleFunc("POST /api/sitewizard", a(s.handleWizardCreate))
-	mux.HandleFunc("DELETE /api/sitewizard/{host}", a(s.handleWizardRemove))
-	mux.HandleFunc("GET /api/sitewizard/jobs/{id}", a(s.handleWizardJob))
+	mux.HandleFunc("GET /api/web/report", adm(s.handleWebReport))
+	mux.HandleFunc("POST /api/web/realip", adm(s.handleRealIPApply))
+	mux.HandleFunc("DELETE /api/web/realip", adm(s.handleRealIPRemove))
+	mux.HandleFunc("POST /api/web/ban", adm(s.handleWebBan))
 
-	mux.HandleFunc("GET /api/logrules", a(s.handleLogRules))
-	mux.HandleFunc("POST /api/logrules", a(s.handleLogRuleSave))
-	mux.HandleFunc("PUT /api/logrules/{id}", a(s.handleLogRuleSave))
-	mux.HandleFunc("DELETE /api/logrules/{id}", a(s.handleLogRuleDelete))
-	mux.HandleFunc("POST /api/logrules/test", a(s.handleLogRuleTest))
+	mux.HandleFunc("GET /api/cloudflare", adm(s.handleCF))
+	mux.HandleFunc("POST /api/cloudflare/token", adm(s.handleCFToken))
+	mux.HandleFunc("DELETE /api/cloudflare/token", adm(s.handleCFTokenDelete))
+	mux.HandleFunc("POST /api/cloudflare/zones/{id}/attack", adm(s.handleCFAttack))
+	mux.HandleFunc("GET /api/cloudflare/zones/{id}/events", adm(s.handleCFEvents))
+	mux.HandleFunc("DELETE /api/cloudflare/bans/{ip}", adm(s.handleCFUnban))
 
-	mux.HandleFunc("GET /api/firewall", a(s.handleFirewall))
-	mux.HandleFunc("POST /api/firewall/rules", a(s.handleFirewallAdd))
-	mux.HandleFunc("DELETE /api/firewall/rules/{num}", a(s.handleFirewallDelete))
-	mux.HandleFunc("POST /api/firewall/state", a(s.handleFirewallState))
+	mux.HandleFunc("GET /api/sitewizard", adm(s.handleWizard))
+	mux.HandleFunc("POST /api/sitewizard/preview", adm(s.handleWizardPreview))
+	mux.HandleFunc("POST /api/sitewizard", adm(s.handleWizardCreate))
+	mux.HandleFunc("DELETE /api/sitewizard/{host}", adm(s.handleWizardRemove))
+	mux.HandleFunc("GET /api/sitewizard/jobs/{id}", adm(s.handleWizardJob))
 
-	mux.HandleFunc("GET /api/files/roots", a(s.handleFileRoots))
-	mux.HandleFunc("GET /api/files/browse", a(s.handleFileBrowse))
-	mux.HandleFunc("POST /api/files/roots", a(s.handleFileGrant))
-	mux.HandleFunc("PUT /api/files/roots/{name}", a(s.handleFileRootUpdate))
-	mux.HandleFunc("DELETE /api/files/roots/{name}", a(s.handleFileRevoke))
-	mux.HandleFunc("GET /api/files/list", a(s.handleFileList))
-	mux.HandleFunc("GET /api/files/read", a(s.handleFileRead))
-	mux.HandleFunc("GET /api/files/download", a(s.handleFileDownload))
-	mux.HandleFunc("GET /api/files/zip", a(s.handleFileZip))
-	mux.HandleFunc("POST /api/files/write", a(s.handleFileWrite))
-	mux.HandleFunc("POST /api/files/mkdir", a(s.handleFileMkdir))
-	mux.HandleFunc("POST /api/files/move", a(s.handleFileMove))
-	mux.HandleFunc("POST /api/files/delete", a(s.handleFileDelete))
-	mux.HandleFunc("POST /api/files/upload", a(s.handleFileUpload))
-	mux.HandleFunc("POST /api/files/upload/cancel", a(s.handleFileUploadCancel))
+	mux.HandleFunc("GET /api/logrules", adm(s.handleLogRules))
+	mux.HandleFunc("POST /api/logrules", adm(s.handleLogRuleSave))
+	mux.HandleFunc("PUT /api/logrules/{id}", adm(s.handleLogRuleSave))
+	mux.HandleFunc("DELETE /api/logrules/{id}", adm(s.handleLogRuleDelete))
+	mux.HandleFunc("POST /api/logrules/test", adm(s.handleLogRuleTest))
 
-	mux.HandleFunc("GET /api/terminal", a(s.handleTerminal))
+	mux.HandleFunc("GET /api/firewall", adm(s.handleFirewall))
+	mux.HandleFunc("POST /api/firewall/rules", adm(s.handleFirewallAdd))
+	mux.HandleFunc("DELETE /api/firewall/rules/{num}", adm(s.handleFirewallDelete))
+	mux.HandleFunc("POST /api/firewall/state", adm(s.handleFirewallState))
 
-	mux.HandleFunc("GET /api/telegram/status", a(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.bot.Status()) }))
+	mux.HandleFunc("GET /api/files/roots", adm(s.handleFileRoots))
+	mux.HandleFunc("GET /api/files/browse", adm(s.handleFileBrowse))
+	mux.HandleFunc("POST /api/files/roots", adm(s.handleFileGrant))
+	mux.HandleFunc("PUT /api/files/roots/{name}", adm(s.handleFileRootUpdate))
+	mux.HandleFunc("DELETE /api/files/roots/{name}", adm(s.handleFileRevoke))
+	mux.HandleFunc("GET /api/files/list", adm(s.handleFileList))
+	mux.HandleFunc("GET /api/files/read", adm(s.handleFileRead))
+	mux.HandleFunc("GET /api/files/download", adm(s.handleFileDownload))
+	mux.HandleFunc("GET /api/files/zip", adm(s.handleFileZip))
+	mux.HandleFunc("POST /api/files/write", adm(s.handleFileWrite))
+	mux.HandleFunc("POST /api/files/mkdir", adm(s.handleFileMkdir))
+	mux.HandleFunc("POST /api/files/move", adm(s.handleFileMove))
+	mux.HandleFunc("POST /api/files/delete", adm(s.handleFileDelete))
+	mux.HandleFunc("POST /api/files/upload", adm(s.handleFileUpload))
+	mux.HandleFunc("POST /api/files/upload/cancel", adm(s.handleFileUploadCancel))
 
-	mux.HandleFunc("GET /api/deploy", a(s.handleDeployList))
-	mux.HandleFunc("POST /api/deploy", a(s.handleDeploySave))
-	mux.HandleFunc("PUT /api/deploy/{id}", a(s.handleDeploySave))
-	mux.HandleFunc("DELETE /api/deploy/{id}", a(s.handleDeployDelete))
-	mux.HandleFunc("POST /api/deploy/{id}/run", a(s.handleDeployRun))
-	mux.HandleFunc("GET /api/deploy/{id}/runs", a(s.handleDeployRuns))
-	mux.HandleFunc("GET /api/deploy/{id}/commits", a(s.handleDeployCommits))
-	mux.HandleFunc("GET /api/deploy/runs/{rid}/log", a(s.handleDeployLog))
-	mux.HandleFunc("POST /api/deploy/runs/{rid}/cancel", a(s.handleDeployCancel))
+	mux.HandleFunc("GET /api/terminal", adm(s.handleTerminal))
 
-	mux.HandleFunc("GET /api/alerts", a(s.handleAlerts))
-	mux.HandleFunc("POST /api/alerts/test", a(s.handleAlertTest))
-	mux.HandleFunc("GET /api/audit", a(s.handleAudit))
+	mux.HandleFunc("GET /api/telegram/status", adm(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.bot.Status()) }))
 
-	mux.HandleFunc("GET /api/settings", a(s.handleSettingsGet))
-	mux.HandleFunc("PUT /api/settings", a(s.handleSettingsPut))
-	mux.HandleFunc("GET /api/settings/events", a(s.handleEvents))
-	mux.HandleFunc("POST /api/settings/preview", a(s.handlePreview))
-	mux.HandleFunc("POST /api/settings/telegram/test", a(s.handleTelegramTest))
-	mux.HandleFunc("POST /api/settings/events/{id}/test", a(s.handleEventTest))
-	mux.HandleFunc("GET /api/settings/services", a(s.handleAllServices))
+	mux.HandleFunc("GET /api/deploy", adm(s.handleDeployList))
+	mux.HandleFunc("POST /api/deploy", adm(s.handleDeploySave))
+	mux.HandleFunc("PUT /api/deploy/{id}", adm(s.handleDeploySave))
+	mux.HandleFunc("DELETE /api/deploy/{id}", adm(s.handleDeployDelete))
+	mux.HandleFunc("POST /api/deploy/{id}/run", adm(s.handleDeployRun))
+	mux.HandleFunc("GET /api/deploy/{id}/runs", adm(s.handleDeployRuns))
+	mux.HandleFunc("GET /api/deploy/{id}/commits", adm(s.handleDeployCommits))
+	mux.HandleFunc("GET /api/deploy/runs/{rid}/log", adm(s.handleDeployLog))
+	mux.HandleFunc("POST /api/deploy/runs/{rid}/cancel", adm(s.handleDeployCancel))
 
-	mux.HandleFunc("GET /api/users", a(s.handleUsers))
-	mux.HandleFunc("POST /api/users/2fa", a(s.handleNew2FA))
-	mux.HandleFunc("POST /api/users", a(s.handleUserSave))
-	mux.HandleFunc("DELETE /api/users/{name}", a(s.handleUserDelete))
-	mux.HandleFunc("POST /api/account/password", a(s.handlePassword))
+	mux.HandleFunc("GET /api/alerts", adm(s.handleAlerts))
+	mux.HandleFunc("POST /api/alerts/test", adm(s.handleAlertTest))
+	mux.HandleFunc("GET /api/audit", adm(s.handleAudit))
 
-	mux.HandleFunc("GET /api/update", a(s.handleUpdateStatus))
-	mux.HandleFunc("POST /api/update/check", a(s.handleUpdateCheck))
-	mux.HandleFunc("POST /api/update/apply", a(s.handleUpdateApply))
+	mux.HandleFunc("GET /api/settings", adm(s.handleSettingsGet))
+	mux.HandleFunc("PUT /api/settings", adm(s.handleSettingsPut))
+	mux.HandleFunc("GET /api/settings/events", adm(s.handleEvents))
+	mux.HandleFunc("POST /api/settings/preview", adm(s.handlePreview))
+	mux.HandleFunc("POST /api/settings/telegram/test", adm(s.handleTelegramTest))
+	mux.HandleFunc("POST /api/settings/events/{id}/test", adm(s.handleEventTest))
+	mux.HandleFunc("GET /api/settings/services", adm(s.handleAllServices))
+
+	// Kullanıcılar ve roller (0.7, yönetici)
+	mux.HandleFunc("GET /api/users", adm(s.handleUsers))
+	mux.HandleFunc("POST /api/users/2fa", adm(s.handleNew2FA))
+	mux.HandleFunc("POST /api/users", adm(s.handleUserSave))
+	mux.HandleFunc("POST /api/users/invite", adm(s.handleUserInvite))
+	mux.HandleFunc("POST /api/users/{name}/invite", adm(s.handleUserReinvite))
+	mux.HandleFunc("PUT /api/users/{name}", adm(s.handleUserUpdate))
+	mux.HandleFunc("DELETE /api/users/{name}", adm(s.handleUserDelete))
+	mux.HandleFunc("GET /api/users/{name}/sessions", adm(s.handleUserSessions))
+	mux.HandleFunc("DELETE /api/users/{name}/sessions", adm(s.handleUserSessionsDelete))
+	mux.HandleFunc("POST /api/account/password", adm(s.handlePassword))
+	mux.HandleFunc("GET /api/roles", adm(s.handleRoles))
+	mux.HandleFunc("POST /api/roles", adm(s.handleRoleCreate))
+	mux.HandleFunc("PUT /api/roles/{id}", adm(s.handleRoleUpdate))
+	mux.HandleFunc("DELETE /api/roles/{id}", adm(s.handleRoleDelete))
+
+	mux.HandleFunc("GET /api/update", adm(s.handleUpdateStatus))
+	mux.HandleFunc("POST /api/update/check", adm(s.handleUpdateCheck))
+	mux.HandleFunc("POST /api/update/apply", adm(s.handleUpdateApply))
+
+	if s.DB != nil {
+		// Database uygulaması: izin seviyesi + rolün bağlantı listesi (bkz. db_api.go dbRoute)
+		v, e, m := roles.View, roles.Edit, roles.Manage
+		mux.HandleFunc("GET /api/db/connections", s.dbRoute(v, s.handleDBConns))
+		mux.HandleFunc("POST /api/db/connections", s.dbRoute(m, s.handleDBConnCreate))
+		mux.HandleFunc("PUT /api/db/connections/{id}", s.dbRoute(m, s.handleDBConnUpdate))
+		mux.HandleFunc("DELETE /api/db/connections/{id}", s.dbRoute(m, s.handleDBConnDelete))
+		mux.HandleFunc("POST /api/db/test", s.dbRoute(m, s.handleDBTest))
+		mux.HandleFunc("GET /api/db/tools", s.dbRoute(v, s.handleDBTools))
+		mux.HandleFunc("GET /api/db/{id}/databases", s.dbRoute(v, s.handleDBDatabases))
+		mux.HandleFunc("GET /api/db/{id}/schemas", s.dbRoute(v, s.handleDBSchemas))
+		mux.HandleFunc("GET /api/db/{id}/tables", s.dbRoute(v, s.handleDBTables))
+		mux.HandleFunc("GET /api/db/{id}/structure", s.dbRoute(v, s.handleDBStructure))
+		mux.HandleFunc("POST /api/db/{id}/rows", s.dbRoute(v, s.handleDBRows))
+		mux.HandleFunc("POST /api/db/{id}/row", s.dbRoute(e, s.handleDBRow))
+		mux.HandleFunc("POST /api/db/{id}/query", s.dbRoute(v, s.handleDBQuery)) // değiştiren sorgu için edit: işleyicide
+		mux.HandleFunc("GET /api/db/{id}/history", s.dbRoute(v, s.handleDBHistory))
+		mux.HandleFunc("GET /api/db/{id}/saved", s.dbRoute(v, s.handleDBSaved))
+		mux.HandleFunc("POST /api/db/{id}/saved", s.dbRoute(e, s.handleDBSavedAdd))
+		mux.HandleFunc("DELETE /api/db/{id}/saved/{sid}", s.dbRoute(e, s.handleDBSavedDelete))
+		mux.HandleFunc("POST /api/db/{id}/export", s.dbRoute(v, s.handleDBExport))
+		mux.HandleFunc("GET /api/db/{id}/dump", s.dbRoute(v, s.handleDBDump))
+		mux.HandleFunc("POST /api/db/{id}/import", s.dbRoute(e, s.handleDBImport))
+	}
+
+	s.workspaceRoutes(mux, a, adm) // çalışma alanı + bildirimler (workspace_api.go)
+	s.notesRoutes(mux, a)          // Notlar + ekler (notes_api.go)
+	s.tasksRoutes(mux, a)          // Görevler (tasks_api.go)
+	s.filesRoutes(mux, a)          // Dosyalarım + Kod (myfiles_api.go)
+	s.galleryRoutes(mux, a)        // Galeri + fotoğraf/video işleyici (gallery_api.go)
+	s.mediaRoutes(mux, a)          // Medya (media_api.go)
+	s.chatRoutes(mux, a)           // Sohbet + WebSocket (chat_api.go)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, "Bulunamadı") })
 	mux.Handle("/", s.spa())
@@ -230,8 +327,16 @@ func (s *Server) spa() http.Handler {
 		if p != "" {
 			if f, err := s.webFS.Open(p); err == nil {
 				f.Close()
-				if strings.HasPrefix(p, "assets/") {
+				switch {
+				case strings.HasPrefix(p, "assets/"):
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				case p == "sw.js":
+					// service worker güncellemesi hemen fark edilsin
+					w.Header().Set("Cache-Control", "no-cache")
+					w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				case p == "manifest.webmanifest":
+					w.Header().Set("Cache-Control", "no-cache")
+					w.Header().Set("Content-Type", "application/manifest+json")
 				}
 				fileServer.ServeHTTP(w, r)
 				return

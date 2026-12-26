@@ -124,3 +124,21 @@ func TestTestAndFollow(t *testing.T) {
 		t.Fatalf("durum kaldı: %v", e.Status())
 	}
 }
+
+func TestSigIncludesActionFields(t *testing.T) {
+	r := settings.LogRule{ID: "a", Name: "x", Source: "file", Path: "/tmp/x.log", Pattern: "ip=<IP>", Threshold: 10, Window: 5, Action: "notify", Enabled: true}
+	base := sig(r)
+	for _, mod := range []func(*settings.LogRule){
+		func(x *settings.LogRule) { x.Threshold = 3 },
+		func(x *settings.LogRule) { x.Window = 60 },
+		func(x *settings.LogRule) { x.Action = "firewall" },
+		func(x *settings.LogRule) { x.BanHours = 24 },
+		func(x *settings.LogRule) { x.Name = "y" },
+	} {
+		c := r
+		mod(&c)
+		if sig(c) == base {
+			t.Errorf("değişiklik izleyiciyi yeniden başlatmıyor: %+v", c)
+		}
+	}
+}

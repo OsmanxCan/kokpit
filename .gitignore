@@ -6,3 +6,8 @@ web/node_modules/
 /.veri/
 *.tmp
 .env
+
+# derlenmiş panel (go build çıktısı)
+/kokpit
+# GitHub sürüm notu taslakları
+.notlar-*.md

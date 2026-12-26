@@ -50,7 +50,7 @@ function RuleForm({ open, initial, pm2, cf, onClose, onSaved }: { open: boolean;
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Kural adı"><Input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Giriş denemeleri" maxLength={50} autoFocus={!initial} /></Field>
           <Field label="Kaynak">
-            <Select value={f.source} onChange={(e) => set('source', e.target.value as LogRule['source'])}>
+            <Select value={f.source} onChange={(e) => { const v = e.target.value as LogRule['source']; setF((x) => ({ ...x, source: v, path: v === x.source ? x.path : '' })); setTest(null) }}>
               {Object.entries(sourceLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
@@ -59,7 +59,7 @@ function RuleForm({ open, initial, pm2, cf, onClose, onSaved }: { open: boolean;
           <Field label="PM2 uygulaması">
             <Select value={f.path} onChange={(e) => set('path', e.target.value)}>
               <option value="">Seç</option>
-              {pm2.map((n) => <option key={n} value={n}>{n}</option>)}
+              {[...new Set([...pm2, ...(f.path ? [f.path] : [])])].map((n) => <option key={n} value={n}>{n}</option>)}
             </Select>
           </Field>
         ) : (
@@ -79,7 +79,7 @@ function RuleForm({ open, initial, pm2, cf, onClose, onSaved }: { open: boolean;
           <Field label="Süre (dakika)"><Input type="number" min={1} value={f.window} onChange={(e) => set('window', Number(e.target.value))} /></Field>
           <Field label="İşlem">
             <Select value={f.action} onChange={(e) => set('action', e.target.value as LogRule['action'])}>
-              {Object.entries(actionLabel).filter(([k]) => cf || k !== 'cloudflare').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {Object.entries(actionLabel).filter(([k]) => cf || k !== 'cloudflare' || f.action === 'cloudflare').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
           <Field label="Engelleme süresi">
@@ -98,16 +98,22 @@ function RuleForm({ open, initial, pm2, cf, onClose, onSaved }: { open: boolean;
         {err && <ErrorBox>{err}</ErrorBox>}
         {test && (
           <div className="rounded-lg border p-4 text-sm">
-            <div className="font-medium">Son {test.lines} satırda {test.matches} eşleşme · {Object.keys(test.ips).length} farklı IP{test.wouldBan > 0 && <> · <span className="text-destructive">{test.wouldBan} IP eşiği aşıyor</span></>}</div>
+            <div className="font-medium">Son {test.lines} satırda {test.matches} eşleşme · {Object.keys(test.ips ?? {}).length} farklı IP{test.wouldBan > 0 && <> · <span className="text-destructive">{test.wouldBan} IP eşiği aşıyor</span></>}</div>
             {test.matches > 0 ? (
               <>
-                <div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(test.ips).sort((a, b) => b[1] - a[1]).map(([ip, n]) => <Tag key={ip} tone={n >= f.threshold ? 'kirmizi' : 'soluk'}>{ip} · {n}</Tag>)}</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(test.ips ?? {}).sort((a, b) => b[1] - a[1]).map(([ip, n]) => <Tag key={ip} tone={n >= f.threshold ? 'kirmizi' : 'soluk'}>{ip} · {n}</Tag>)}</div>
                 <ul className="mt-2 space-y-0.5">{test.samples?.map((l, i) => <li key={i} className="truncate font-mono text-xs text-muted-foreground">{l}</li>)}</ul>
               </>
             ) : (
               <>
-                <div className="mt-1 text-muted-foreground">Kalıp hiçbir satırla eşleşmedi. Logun son satırları:</div>
-                <ul className="mt-2 space-y-0.5">{test.unmatched?.map((l, i) => <li key={i} className="truncate font-mono text-xs text-muted-foreground">{l}</li>)}</ul>
+                {test.lines === 0 ? (
+                  <div className="mt-1 text-muted-foreground">Logda okunacak satır bulunamadı. Kaynağın doğru olduğundan emin ol.</div>
+                ) : (
+                  <>
+                    <div className="mt-1 text-muted-foreground">Kalıp hiçbir satırla eşleşmedi. Logun son satırları:</div>
+                    <ul className="mt-2 space-y-0.5">{test.unmatched?.map((l, i) => <li key={i} className="truncate font-mono text-xs text-muted-foreground">{l}</li>)}</ul>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -137,11 +143,11 @@ export function LogRules() {
         desc="Uygulamalarının loglarındaki şüpheli satırlara göre IP engelle. Örneğin giriş ekranına çok sayıda hatalı şifre deneyen adresler."
         action={<Button variant="default" onClick={() => setForm({ open: true, r: null })}><Plus size={14} /> Kural ekle</Button>} />
 
-      {!data.cloudflare && data.rules.some((r) => r.action === 'auto' || r.action === 'firewall') && (
+      {!data.cloudflare && (data.rules ?? []).some((r) => r.action === 'auto' || r.action === 'firewall') && (
         <Alert tone="amber" title="Cloudflare ayarlanmamış">Uygulamaların Cloudflare Tünel arkasındaysa sunucu firewall'u bu IP'leri durduramaz. Ayarlar → Cloudflare bölümünden token ekle.</Alert>
       )}
 
-      {data.rules.length === 0 ? (
+      {(data.rules ?? []).length === 0 ? (
         <Card><CardContent className="flex flex-col items-center gap-3 py-14 text-center">
           <ScrollText className="text-muted-foreground" />
           <div className="font-medium">Henüz kural yok</div>
@@ -153,7 +159,7 @@ export function LogRules() {
           <CardContent className="px-0 py-0">
             <ul>
               {data.rules.map((r, i) => {
-                const st = data.status[r.id]
+                const st = data.status?.[r.id]
                 return (
                   <li key={r.id} className={`flex flex-wrap items-center gap-4 px-6 py-3.5 ${i ? 'border-t' : ''}`}>
                     <div className="min-w-0 flex-1 basis-64">
@@ -164,8 +170,8 @@ export function LogRules() {
                     <div className="w-32 text-xs">{r.enabled ? <Tag tone={st === 'izleniyor' ? 'yesil' : 'amber'}>{st ?? 'bekliyor'}</Tag> : null}</div>
                     <div className="flex items-center gap-1">
                       <Switch checked={r.enabled} onChange={() => toggle(r)} label={`${r.name} açık`} />
-                      <Button size="icon" variant="ghost" onClick={() => setForm({ open: true, r })} aria-label="Düzenle"><Pencil size={14} /></Button>
-                      <ConfirmButton size="icon" variant="ghost" onConfirm={() => remove(r)} confirmText="?" aria-label="Sil"><Trash2 size={14} /></ConfirmButton>
+                      <Button size="icon" variant="ghost" onClick={() => setForm({ open: true, r })} aria-label={`${r.name} kuralını düzenle`}><Pencil size={14} /></Button>
+                      <ConfirmButton size="sm" variant="ghost" className="px-2" onConfirm={() => remove(r)} confirmText="Silinsin mi?" aria-label={`${r.name} kuralını sil`}><Trash2 size={14} /></ConfirmButton>
                     </div>
                   </li>
                 )
@@ -178,7 +184,7 @@ export function LogRules() {
       <Card>
         <CardHeader title="Son işlemler" description="Panel yeniden başlayana kadar tutulur; kalıcı kayıt İşlem kayıtları ve Bildirimler'de." />
         <CardContent className="px-0 pb-0">
-          {data.hits.length === 0 ? <Empty>Henüz eşiği aşan IP olmadı.</Empty> : (
+          {(data.hits ?? []).length === 0 ? <Empty>Henüz eşiği aşan IP olmadı.</Empty> : (
             <ul>
               {data.hits.map((h, i) => (
                 <li key={i} className="flex flex-wrap items-center gap-3 border-t px-6 py-2.5 text-sm">

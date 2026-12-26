@@ -4,6 +4,8 @@ package ports
 
 import (
 	"errors"
+	"net"
+	"net/netip"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -175,21 +177,32 @@ func appInfo(name string) string {
 	return p
 }
 
+// parseSpec kuralın "To" sütununu port tanımlarına çevirir. Hedef adres ("203.0.113.10 22/tcp")
+// ve arayüz ("22/tcp on eth0") ayrıca döner; ikisi de yoksa boştur.
 func parseSpec(to string) []portSpec {
-	to = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(to), "(v6)"))
+	specs, _, _ := parseTo(to)
+	return specs
+}
+
+func parseTo(to string) (specs []portSpec, dest, iface string) {
+	to = strings.TrimSpace(strings.ReplaceAll(to, "(v6)", ""))
 	if i := strings.Index(to, " on "); i >= 0 {
-		to = to[:i]
+		iface = strings.TrimSpace(to[i+4:])
+		to = strings.TrimSpace(to[:i])
+	}
+	if f := strings.Fields(to); len(f) > 0 && isAddr(f[0]) {
+		dest = f[0]
+		to = strings.TrimSpace(strings.TrimPrefix(to, f[0]))
 	}
 	if to == "Anywhere" || to == "" {
-		return []portSpec{{any: true}}
+		return []portSpec{{any: true}}, dest, iface
 	}
 	if !strings.ContainsAny(to[:1], "0123456789") {
 		to = appInfo(to)
 		if to == "" {
-			return nil
+			return nil, dest, iface
 		}
 	}
-	var out []portSpec
 	for _, part := range strings.Split(to, ";") {
 		ports, proto, _ := strings.Cut(strings.TrimSpace(part), "/")
 		ps := portSpec{proto: proto}
@@ -206,54 +219,193 @@ func parseSpec(to string) []portSpec {
 			}
 		}
 		if len(ps.ranges) > 0 {
-			out = append(out, ps)
+			specs = append(specs, ps)
 		}
 	}
-	return out
+	return specs, dest, iface
+}
+
+// covered: from (IP veya CIDR) listedeki bir girdinin tamamen içinde mi? UFW ilk eşleşen
+// kuralı uyguladığı için, daha önce gelen geniş bir aralık sonraki dar aralığı gölgeler
+// (örn. "10.0.0.0/8 DENY" varken sonraki "10.1.0.0/16 ALLOW" hiç etkili olmaz).
+func covered(list []string, from string) bool {
+	q, ok := prefixOf(from)
+	if !ok {
+		return contains(list, from)
+	}
+	for _, e := range list {
+		p, ok := prefixOf(e)
+		if ok && p.Addr().Is4() == q.Addr().Is4() && p.Bits() <= q.Bits() && p.Contains(q.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
+func prefixOf(s string) (netip.Prefix, bool) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Masked(), true
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), true
+	}
+	return netip.Prefix{}, false
+}
+
+// isAddr IP adresi veya CIDR mı ("Anywhere" değil).
+func isAddr(s string) bool {
+	if net.ParseIP(s) != nil {
+		return true
+	}
+	_, _, err := net.ParseCIDR(s)
+	return err == nil
+}
+
+// family dinlenen adreslerin hangi IP ailelerinden erişilebildiği.
+// "::" ve "*" Linux'ta varsayılan olarak (bindv6only=0) IPv4 bağlantılarını da kabul eder.
+func families(addrs []string) (v4, v6 bool) {
+	for _, a := range addrs {
+		switch {
+		case loopback(a):
+		case a == "*" || a == "::":
+			v4, v6 = true, true
+		case strings.HasPrefix(a, "::ffff:"):
+			v4 = true
+		case strings.Contains(a, ":"):
+			v6 = true
+		default:
+			v4 = true
+		}
+	}
+	return
+}
+
+type verdict struct {
+	exposure string // open | limited | protected
+	reason   string
+}
+
+var rank = map[string]int{"protected": 0, "limited": 1, "open": 2}
+
+// evaluate UFW'nin ilk eşleşen kural mantığıyla, "herhangi bir kaynaktan" gelen bir bağlantının
+// akıbetini bulur. Kurallar numara sırasıyla değerlendirilir; kaynağı herkes olan ilk eşleşen
+// kural sonucu belirler. Ondan önce gelen, belirli bir kaynağa izin veren kurallar erişimi
+// "sınırlı" yapar. Kaynağı belirli olan DENY kuralları sadece o kaynağı etkiler.
+// Arayüze veya hedef adrese özel DENY kuralları her bağlantıyı kapsamayabileceği için
+// (temkinli olarak) sonucu belirlemez.
+func evaluate(rules []firewall.Rule, proto string, port int, incoming string) verdict {
+	var allowed, denied []string
+	for _, r := range rules {
+		act, dir, _ := strings.Cut(r.Action, " ")
+		if dir != "" && dir != "IN" {
+			continue // OUT, FWD
+		}
+		specs, dest, iface := parseTo(r.To)
+		match := false
+		for _, sp := range specs {
+			if sp.match(proto, port) {
+				match = true
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		from := strings.TrimSpace(strings.ReplaceAll(r.From, "(v6)", ""))
+		anySrc := from == "Anywhere"
+		num := ""
+		if r.Num > 0 {
+			num = " (kural " + strconv.Itoa(r.Num) + ")"
+		}
+		switch act {
+		case "ALLOW", "LIMIT":
+			if !anySrc {
+				if !covered(denied, from) && !covered(allowed, from) {
+					allowed = append(allowed, from)
+				}
+				continue
+			}
+			v := verdict{"open", "firewall'da herkese izin verilmiş" + num}
+			if act == "LIMIT" {
+				v.reason = "firewall'da herkese izin verilmiş (hız sınırlı)" + num
+			}
+			if iface != "" {
+				v.reason += ", " + iface + " arayüzünde"
+			}
+			return v
+		case "DENY", "REJECT":
+			if !anySrc {
+				if !covered(allowed, from) && !covered(denied, from) {
+					denied = append(denied, from)
+				}
+				continue
+			}
+			if iface != "" || dest != "" {
+				continue
+			}
+			if len(allowed) > 0 {
+				return verdict{"limited", "sadece " + strings.Join(allowed, ", ") + " adresinden; diğerlerini firewall engelliyor" + num}
+			}
+			return verdict{"protected", "firewall'da engellenmiş" + num}
+		}
+	}
+	if incoming == "allow" {
+		return verdict{"open", "firewall gelen bağlantılara varsayılan olarak izin veriyor"}
+	}
+	if len(allowed) > 0 {
+		return verdict{"limited", "sadece " + strings.Join(allowed, ", ") + " adresinden"}
+	}
+	return verdict{"protected", "firewall engelliyor"}
 }
 
 // Classify her port için dışarıdan erişilebilirliği belirler.
 func Classify(items []Item, fw firewall.Status) []Item {
+	// UFW IPv4 ve IPv6 kurallarını ayrı zincirlerde, kendi sıralarıyla değerlendirir.
+	// Hiç IPv6 kuralı yoksa (IPv6 kapalı veya eski çıktı) tek liste iki aile için de kullanılır.
+	rules := append([]firewall.Rule{}, fw.Rules...)
+	sort.SliceStable(rules, func(a, b int) bool { return rules[a].Num < rules[b].Num })
+	var r4, r6 []firewall.Rule
+	for _, r := range rules {
+		if r.V6 {
+			r6 = append(r6, r)
+		} else {
+			r4 = append(r4, r)
+		}
+	}
+	if len(r6) == 0 {
+		r6 = r4
+	}
 	for i := range items {
 		it := &items[i]
-		allLocal := true
-		for _, a := range it.Addrs {
-			if !loopback(a) {
-				allLocal = false
-			}
-		}
+		v4, v6 := families(it.Addrs)
 		switch {
-		case allLocal:
+		case !v4 && !v6:
 			it.Exposure, it.Reason = "local", "sadece sunucunun içinden erişilebilir"
 		case it.Docker:
 			it.Exposure, it.Reason = "open", "Docker portu: Docker kendi kurallarını yazdığı için UFW bunu engelleyemez"
 		case !fw.Installed || !fw.Active:
 			it.Exposure, it.Reason = "open", "firewall kapalı"
-		case fw.Incoming == "allow":
+		case fw.Incoming == "allow" && len(rules) == 0:
 			it.Exposure, it.Reason = "open", "firewall gelen bağlantılara varsayılan olarak izin veriyor"
 		default:
-			it.Exposure, it.Reason = "protected", "firewall engelliyor"
-			for _, r := range fw.Rules {
-				if !strings.HasPrefix(r.Action, "ALLOW") && !strings.HasPrefix(r.Action, "LIMIT") {
-					continue
-				}
-				if strings.Contains(r.Action, "OUT") || strings.Contains(r.Action, "FWD") {
-					continue
-				}
-				for _, sp := range parseSpec(r.To) {
-					if !sp.match(it.Proto, it.Port) {
-						continue
-					}
-					if strings.HasPrefix(r.From, "Anywhere") {
-						it.Exposure = "open"
-						it.Reason = "firewall'da herkese izin verilmiş"
-						if strings.HasPrefix(r.Action, "LIMIT") {
-							it.Reason = "firewall'da herkese izin verilmiş (hız sınırlı)"
-						}
-					} else if it.Exposure != "open" {
-						it.Exposure, it.Reason = "limited", "sadece "+r.From+" adresinden"
-					}
-				}
+			var a, b verdict
+			if v4 {
+				a = evaluate(r4, it.Proto, it.Port, fw.Incoming)
+			}
+			if v6 {
+				b = evaluate(r6, it.Proto, it.Port, fw.Incoming)
+			}
+			switch {
+			case !v6:
+				it.Exposure, it.Reason = a.exposure, a.reason
+			case !v4:
+				it.Exposure, it.Reason = b.exposure, b.reason
+			case a == b:
+				it.Exposure, it.Reason = a.exposure, a.reason
+			case rank[b.exposure] > rank[a.exposure]:
+				it.Exposure, it.Reason = b.exposure, "IPv6: "+b.reason+"; IPv4: "+a.reason
+			default:
+				it.Exposure, it.Reason = a.exposure, "IPv4: "+a.reason+"; IPv6: "+b.reason
 			}
 		}
 		if name, ok := risky[it.Port]; ok {

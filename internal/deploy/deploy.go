@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,10 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/OsmanxCan/kokpit/internal/crypt"
 )
 
 type Step struct {
@@ -43,6 +47,9 @@ type Project struct {
 	AutoRollback bool   `json:"autoRollback"` // hata olursa önceki sürüme dön
 	Telegram     bool   `json:"telegram"`     // Telegram'dan deploy edilebilir
 	RunAs        string `json:"runAs"`        // komutları çalıştıracak kullanıcı; boş = klasörün sahibi
+	RepoURL      string `json:"repoUrl"`      // https depo adresi (isteğe bağlı); klasör yoksa/boşsa buradan klonlanır
+	TokenSet     bool   `json:"tokenSet"`     // erişim token'ı kayıtlı mı (token'ın kendisi asla dönmez)
+	TokenUser    string `json:"tokenUser"`    // token ile girişte kullanıcı adı; boş = x-access-token (GitHub, GitLab)
 	CreatedAt    int64  `json:"createdAt"`
 }
 
@@ -59,12 +66,16 @@ type Run struct {
 	Message  string `json:"message"` // yeni commit mesajı
 	Target   string `json:"target"`  // geri alma için istenen commit ("" = en yeni)
 	Error    string `json:"error,omitempty"`
-	StepName string `json:"step"` // şu an çalışan / hata veren adım
+	StepName string `json:"step"`           // şu an çalışan / hata veren adım
+	Kind     string `json:"kind,omitempty"` // "clone" = sadece depo klonlama
 }
 
 type data struct {
 	Projects []Project `json:"projects"`
 	Runs     []Run     `json:"runs"` // en yeniler sonda
+	// Tokens proje kimliği → şifreli erişim token'ı (crypt.Box). Ayrı tutulur ki Project
+	// JSON'u tarayıcıya giderken token hiçbir şekilde içinde olmasın.
+	Tokens map[string]string `json:"tokens,omitempty"`
 }
 
 // Event bir deploy bittiğinde bildirim için.
@@ -82,6 +93,7 @@ type Engine struct {
 	busy     map[string]string   // proje id → çalışan run id
 	OnFinish func(Event)
 	Restart  func(pm2 string) error // PM2 uygulamasını yeniden başlatır
+	box      *crypt.Box
 }
 
 func Open(dataDir string) (*Engine, error) {
@@ -90,6 +102,11 @@ func Open(dataDir string) (*Engine, error) {
 	if err := os.MkdirAll(e.dir, 0o700); err != nil {
 		return nil, err
 	}
+	box, err := crypt.OpenBox(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("gizli anahtar açılamadı: %v", err)
+	}
+	e.box = box
 	b, err := os.ReadFile(e.path)
 	if err == nil {
 		if err := json.Unmarshal(b, &e.d); err != nil {
@@ -100,6 +117,9 @@ func Open(dataDir string) (*Engine, error) {
 	}
 	if e.d.Projects == nil {
 		e.d.Projects = []Project{}
+	}
+	if e.d.Tokens == nil {
+		e.d.Tokens = map[string]string{}
 	}
 	// panel kapanırken yarıda kalanları işaretle
 	for i := range e.d.Runs {
@@ -136,21 +156,52 @@ func Validate(p *Project) error {
 	p.PM2 = strings.TrimSpace(p.PM2)
 	p.HealthURL = strings.TrimSpace(p.HealthURL)
 	p.RunAs = strings.TrimSpace(p.RunAs)
+	p.RepoURL = strings.TrimSpace(p.RepoURL)
+	p.TokenUser = strings.TrimSpace(p.TokenUser)
+	if len(p.TokenUser) > 100 || strings.ContainsAny(p.TokenUser, ":\r\n\t ") {
+		return errors.New("token kullanıcı adı en fazla 100 karakter olmalı; boşluk ve iki nokta içeremez")
+	}
 	if p.Name == "" || utf8.RuneCountInString(p.Name) > 50 {
 		return errors.New("proje adı 1–50 karakter olmalı")
 	}
 	if !filepath.IsAbs(p.Dir) || p.Dir == "/" {
 		return errors.New("proje klasörü tam bir yol olmalı (örn. /var/www/uygulama)")
 	}
-	if fi, err := os.Stat(p.Dir); err != nil || !fi.IsDir() {
+	clone := false
+	if p.RepoURL != "" {
+		if err := ValidateRepoURL(p.RepoURL); err != nil {
+			return err
+		}
+		if p.Branch == "" {
+			return errors.New("depo adresi verildiğinde git dalı da gerekli (örn. main)")
+		}
+		fi, err := os.Stat(p.Dir)
+		switch {
+		case os.IsNotExist(err):
+			if pfi, perr := os.Stat(filepath.Dir(p.Dir)); perr != nil || !pfi.IsDir() {
+				return errors.New(filepath.Dir(p.Dir) + " bulunamadı; klonlanacak klasörün üst klasörü var olmalı")
+			}
+			clone = true
+		case err != nil:
+			return errors.New(p.Dir + " açılamadı: " + err.Error())
+		case !fi.IsDir():
+			return errors.New(p.Dir + " bir klasör değil")
+		default:
+			if empty, _ := dirEmpty(p.Dir); empty {
+				clone = true
+			} else if _, err := os.Stat(filepath.Join(p.Dir, ".git")); err != nil {
+				return errors.New(p.Dir + " dolu ve bir git deposu değil; klonlama için boş veya olmayan bir klasör seç")
+			}
+		}
+	} else if fi, err := os.Stat(p.Dir); err != nil || !fi.IsDir() {
 		return errors.New(p.Dir + " bulunamadı veya bir klasör değil")
 	}
 	if p.Branch != "" {
 		if !safeRef(p.Branch) {
 			return errors.New("dal adı geçersiz")
 		}
-		if _, err := os.Stat(filepath.Join(p.Dir, ".git")); err != nil {
-			return errors.New(p.Dir + " bir git deposu değil; dal alanını boş bırakırsan sadece adımlar çalışır")
+		if _, err := os.Stat(filepath.Join(p.Dir, ".git")); err != nil && !clone {
+			return errors.New(p.Dir + " bir git deposu değil; depo adresi gir ya da dal alanını boş bırak (sadece adımlar çalışır)")
 		}
 	}
 	if len(p.Steps) > 20 {
@@ -194,6 +245,108 @@ func Validate(p *Project) error {
 	return nil
 }
 
+// allowLocalRepo testlerde https olmayan yerel depo yollarına izin verir. Üretimde her zaman false.
+var allowLocalRepo = false
+
+// ValidateRepoURL depo adresini doğrular: sadece https, kullanıcı adı/token içermeyen,
+// boşluk ve kontrol karakteri olmayan adresler kabul edilir. Her git sunucusu olabilir.
+func ValidateRepoURL(s string) error {
+	if s == "" || len(s) > 500 {
+		return errors.New("depo adresi 1–500 karakter olmalı")
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return errors.New("depo adresinde boşluk veya kontrol karakteri olamaz")
+		}
+	}
+	if allowLocalRepo && (filepath.IsAbs(s) || strings.HasPrefix(s, "file://")) {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" {
+		return errors.New("depo adresi https:// ile başlamalı (örn. https://github.com/kullanici/proje.git); SSH adresleri desteklenmiyor")
+	}
+	if u.User != nil {
+		return errors.New("depo adresine kullanıcı adı veya token yazma; gizli depolar için erişim token'ı alanını kullan")
+	}
+	if u.Hostname() == "" || strings.HasPrefix(u.Hostname(), "-") || strings.ContainsAny(u.Host, "@\\") {
+		return errors.New("depo adresinde sunucu adı yok veya geçersiz")
+	}
+	if u.RawQuery != "" || u.Fragment != "" || strings.Contains(s, "#") {
+		return errors.New("depo adresinde ? veya # olamaz")
+	}
+	if strings.Trim(u.Path, "/") == "" {
+		return errors.New("depo adresinde depo yolu eksik (örn. /kullanici/proje.git)")
+	}
+	return nil
+}
+
+// validToken erişim token'ında boşluk veya kontrol karakteri olmamalı.
+func validToken(t string) error {
+	if len(t) > 500 {
+		return errors.New("erişim token'ı çok uzun")
+	}
+	for _, r := range t {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r > unicode.MaxASCII {
+			return errors.New("erişim token'ı geçersiz karakter içeriyor")
+		}
+	}
+	return nil
+}
+
+func dirEmpty(dir string) (bool, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(1)
+	if err == io.EOF {
+		return true, nil
+	}
+	return len(names) == 0, err
+}
+
+// NeedsClone proje bir depo adresiyle tanımlı ve klasörü yok veya boşsa true döner.
+func NeedsClone(p Project) bool {
+	if p.RepoURL == "" {
+		return false
+	}
+	if _, err := os.Stat(p.Dir); os.IsNotExist(err) {
+		return true
+	}
+	empty, err := dirEmpty(p.Dir)
+	return err == nil && empty
+}
+
+// normRepo adresleri karşılaştırmak için sadeleştirir (küçük harf, kullanıcı bilgisi ve .git eki olmadan).
+func normRepo(s string) string {
+	s = strings.TrimSpace(s)
+	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+		u.User = nil
+		s = strings.ToLower(u.Scheme + "://" + u.Host + u.Path)
+	}
+	s = strings.TrimRight(s, "/")
+	return strings.TrimSuffix(s, ".git")
+}
+
+// checkOrigin mevcut bir depodaki origin adresinin verilen adresle aynı olduğunu doğrular.
+func checkOrigin(dir, repo string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "-c", "safe.directory="+dir, "config", "--get", "remote.origin.url")
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "GIT_TERMINAL_PROMPT=0", "HOME=/nonexistent"}
+	out, err := cmd.Output()
+	origin := strings.TrimSpace(string(out))
+	if err != nil || origin == "" {
+		return errors.New(dir + " bir git deposu ama origin adresi yok; depo adresini boş bırak veya klasörü kontrol et")
+	}
+	if normRepo(origin) != normRepo(repo) {
+		return fmt.Errorf("%s başka bir depoya bağlı (origin: %s); depo adresini boş bırak veya farklı bir klasör seç", dir, redact(origin))
+	}
+	return nil
+}
+
 func safeRef(s string) bool {
 	if s == "" || len(s) > 100 || strings.HasPrefix(s, "-") || strings.Contains(s, "..") {
 		return false
@@ -229,7 +382,12 @@ func isCommit(s string) bool {
 func (e *Engine) Projects() []Project {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return append([]Project{}, e.d.Projects...)
+	out := make([]Project, 0, len(e.d.Projects))
+	for _, p := range e.d.Projects {
+		p.TokenSet = e.d.Tokens[p.ID] != ""
+		out = append(out, p)
+	}
+	return out
 }
 
 func (e *Engine) Project(id string) (Project, bool) {
@@ -237,16 +395,48 @@ func (e *Engine) Project(id string) (Project, bool) {
 	defer e.mu.Unlock()
 	for _, p := range e.d.Projects {
 		if p.ID == id {
+			p.TokenSet = e.d.Tokens[p.ID] != ""
 			return p, true
 		}
 	}
 	return Project{}, false
 }
 
-func (e *Engine) Save(p Project) (Project, error) {
+// SaveOptions erişim token'ı değişikliği. Token nil ise mevcut token korunur.
+type SaveOptions struct {
+	Token      *string
+	ClearToken bool
+}
+
+func (e *Engine) Save(p Project) (Project, error) { return e.SaveWith(p, SaveOptions{}) }
+
+// SaveWith projeyi doğrular ve kaydeder; token verilmişse şifreleyip saklar.
+func (e *Engine) SaveWith(p Project, o SaveOptions) (Project, error) {
 	if err := Validate(&p); err != nil {
 		return p, err
 	}
+	if p.RepoURL != "" && !NeedsClone(p) {
+		if err := checkOrigin(p.Dir, p.RepoURL); err != nil {
+			return p, err
+		}
+	}
+	sealed := ""
+	if o.Token != nil && !o.ClearToken {
+		t := strings.TrimSpace(*o.Token)
+		if t != "" {
+			if p.RepoURL == "" {
+				return p, errors.New("erişim token'ı sadece depo adresi girildiğinde kullanılır")
+			}
+			if err := validToken(t); err != nil {
+				return p, err
+			}
+			var err error
+			if sealed, err = e.box.Seal(t); err != nil {
+				return p, err
+			}
+		}
+	}
+	p.TokenSet = false
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if p.ID == "" {
@@ -268,7 +458,14 @@ func (e *Engine) Save(p Project) (Project, error) {
 			return p, errors.New("proje bulunamadı")
 		}
 	}
+	switch {
+	case o.ClearToken || p.RepoURL == "":
+		delete(e.d.Tokens, p.ID)
+	case sealed != "":
+		e.d.Tokens[p.ID] = sealed
+	}
 	e.saveLocked()
+	p.TokenSet = e.d.Tokens[p.ID] != ""
 	return p, nil
 }
 
@@ -281,6 +478,7 @@ func (e *Engine) Delete(id string) error {
 	for i, x := range e.d.Projects {
 		if x.ID == id {
 			e.d.Projects = append(e.d.Projects[:i], e.d.Projects[i+1:]...)
+			delete(e.d.Tokens, id)
 			runs := e.d.Runs[:0]
 			for _, r := range e.d.Runs {
 				if r.Project == id {
@@ -420,6 +618,7 @@ type Options struct {
 	Target  string // geri alma: bu commit'e dön ("" = dalın en yenisi)
 	Trigger string // panel | telegram
 	User    string
+	Clone   bool // sadece depoyu klonla (adımlar çalışmaz)
 }
 
 var ErrBusy = errors.New("bu projede zaten bir deploy sürüyor")
@@ -449,8 +648,20 @@ func (e *Engine) Start(projectID string, o Options) (Run, error) {
 		e.mu.Unlock()
 		return Run{}, errors.New("git kullanmayan proje geri alınamaz")
 	}
+	if o.Clone && !NeedsClone(*p) {
+		e.mu.Unlock()
+		return Run{}, errors.New("klasör zaten dolu; klonlamaya gerek yok")
+	}
+	if o.Target != "" && NeedsClone(*p) {
+		e.mu.Unlock()
+		return Run{}, errors.New("depo henüz klonlanmadı")
+	}
+	sealed := e.d.Tokens[p.ID]
 	r := Run{ID: newID() + strconv.FormatInt(time.Now().Unix()%100000, 36), Project: p.ID, Status: "running", Trigger: o.Trigger, User: o.User,
 		Start: time.Now().Unix(), Target: o.Target}
+	if o.Clone {
+		r.Kind = "clone"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	l := &liveRun{notify: make(chan struct{}), cancel: cancel}
 	l.f, _ = os.OpenFile(filepath.Join(e.dir, r.ID+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -461,7 +672,7 @@ func (e *Engine) Start(projectID string, o Options) (Run, error) {
 	e.saveLocked()
 	e.mu.Unlock()
 
-	go e.execute(ctx, *p, r, l)
+	go e.execute(ctx, *p, r, l, sealed)
 	return r, nil
 }
 
@@ -498,15 +709,20 @@ type runner struct {
 	l    *liveRun
 	cred *syscall.Credential
 	env  []string
+	auth []string // sadece git komutlarına verilen kimlik bilgisi ortam değişkenleri
 }
 
-func (e *Engine) execute(ctx context.Context, p Project, r Run, l *liveRun) {
+func (e *Engine) execute(ctx context.Context, p Project, r Run, l *liveRun, sealedToken string) {
 	defer func() {
 		r.End = time.Now().Unix()
 		l.line("")
 		switch r.Status {
 		case "ok":
-			l.line("✓ Deploy tamamlandı (%s)", time.Duration(r.End-r.Start)*time.Second)
+			if r.Kind == "clone" {
+				l.line("✓ Depo klonlandı (%s)", time.Duration(r.End-r.Start)*time.Second)
+			} else {
+				l.line("✓ Deploy tamamlandı (%s)", time.Duration(r.End-r.Start)*time.Second)
+			}
 		case "rolled_back":
 			l.line("↩ Deploy başarısız oldu, önceki sürüme geri dönüldü")
 		case "canceled":
@@ -546,11 +762,45 @@ func (e *Engine) execute(ctx context.Context, p Project, r Run, l *liveRun) {
 		r.Status, r.Error = "failed", err.Error()
 		return
 	}
-	l.line("▶ %s deploy ediliyor · %s", p.Name, time.Now().Format("02.01.2006 15:04:05"))
+	if sealedToken != "" {
+		tok, err := e.box.Open(sealedToken)
+		if err != nil {
+			r.Status, r.Error = "failed", "erişim token'ı okunamadı: "+err.Error()+"; projeyi düzenleyip token'ı yeniden gir"
+			return
+		}
+		rn.auth = authEnv(p.RepoURL, p.TokenUser, tok)
+	}
+	if r.Kind == "clone" {
+		l.line("▶ %s klonlanıyor · %s", p.Name, time.Now().Format("02.01.2006 15:04:05"))
+	} else {
+		l.line("▶ %s deploy ediliyor · %s", p.Name, time.Now().Format("02.01.2006 15:04:05"))
+	}
 	l.line("  klasör: %s · kullanıcı: %s", p.Dir, rn.who())
+	if len(rn.auth) > 0 {
+		l.line("  erişim token'ı kullanılıyor")
+	}
+
+	// 0) klasör yoksa veya boşsa depoyu klonla
+	cloned := false
+	if NeedsClone(p) {
+		r.StepName = "git clone"
+		e.update(r)
+		to, msg, err := rn.clone(ctx)
+		r.To, r.Message = to, msg
+		e.update(r)
+		if err != nil {
+			r.Status, r.Error = failStatus(ctx), err.Error()
+			return
+		}
+		cloned = true
+	}
+	if r.Kind == "clone" {
+		r.Status, r.StepName = "ok", ""
+		return
+	}
 
 	// 1) git
-	if p.Branch != "" {
+	if p.Branch != "" && !cloned {
 		r.StepName = "git"
 		e.update(r)
 		from, to, msg, err := rn.git(ctx, r.Target)
@@ -680,7 +930,11 @@ func (rn *runner) setup() error {
 	if rn.p.RunAs != "" {
 		u, err = user.Lookup(rn.p.RunAs)
 	} else {
-		fi, e := os.Stat(rn.p.Dir)
+		owner := rn.p.Dir
+		if _, e := os.Stat(owner); os.IsNotExist(e) && rn.p.RepoURL != "" {
+			owner = filepath.Dir(owner) // klonlanacak: üst klasörün sahibi
+		}
+		fi, e := os.Stat(owner)
 		if e != nil {
 			return fmt.Errorf("proje klasörü açılamadı: %v", e)
 		}
@@ -715,6 +969,89 @@ func (rn *runner) setup() error {
 	rn.env = []string{"HOME=" + u.HomeDir, "USER=" + u.Username, "LOGNAME=" + u.Username, "PATH=" + path,
 		"LANG=C.UTF-8", "CI=true", "FORCE_COLOR=0", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0", "KOKPIT_DEPLOY=1"}
 	return nil
+}
+
+// authEnv token'ı git'e ortam değişkenleriyle verilen bir HTTP başlığı olarak geçirir
+// (GIT_CONFIG_COUNT/KEY/VALUE). Böylece token komut satırında, adreste veya diskte görünmez.
+// Başlık sadece depo sunucusuna gönderilir.
+// user boşsa GitHub/GitLab'ın kabul ettiği "x-access-token" kullanılır; Bitbucket gibi
+// gerçek kullanıcı adı isteyen sağlayıcılar için proje ayarından verilir.
+func authEnv(repo, user, token string) []string {
+	if token == "" {
+		return nil
+	}
+	key := "http.extraHeader"
+	if u, err := url.Parse(repo); err == nil && u.Scheme == "https" && u.Host != "" {
+		key = "http.https://" + u.Host + "/.extraHeader"
+	}
+	if user == "" {
+		user = "x-access-token"
+	}
+	cred := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+	return []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=" + key, "GIT_CONFIG_VALUE_0=Authorization: Basic " + cred}
+}
+
+// gitCommand git'i kimlik bilgisiyle çalıştırır; kimlik bilgisi adımlara (kullanıcı komutlarına) verilmez.
+func (rn *runner) gitCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := rn.command(ctx, "git", args...)
+	if len(rn.auth) > 0 {
+		cmd.Env = append(append([]string{}, rn.env...), rn.auth...)
+	}
+	return cmd
+}
+
+// clone proje klasörüne depoyu klonlar. Klasör yoksa oluşturulur ve sahibi çalıştıran kullanıcı olur.
+// Başarısız olursa Kokpit'in oluşturduğu her şey temizlenir.
+func (rn *runner) clone(ctx context.Context) (to, msg string, err error) {
+	l, dir := rn.l, rn.p.Dir
+	l.line("")
+	l.line("▶ git clone: %s (%s dalı)", redact(rn.p.RepoURL), rn.p.Branch)
+	created := false
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return "", "", fmt.Errorf("%s oluşturulamadı: %v", dir, err)
+		}
+		created = true
+	}
+	cleanup := func() {
+		if created {
+			os.RemoveAll(dir)
+			return
+		}
+		// klasör baştan boştu; git'in bıraktıklarını temizle
+		if ents, err := os.ReadDir(dir); err == nil {
+			for _, en := range ents {
+				os.RemoveAll(filepath.Join(dir, en.Name()))
+			}
+		}
+	}
+	if rn.cred != nil {
+		// Lchown: klasör bu arada bir bağlantıyla değiştirildiyse hedefinin sahibi değişmesin
+		if err := os.Lchown(dir, int(rn.cred.Uid), int(rn.cred.Gid)); err != nil {
+			cleanup()
+			return "", "", fmt.Errorf("%s sahibi değiştirilemedi: %v", dir, err)
+		}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	cmd := rn.gitCommand(cctx, "clone", "--progress", "--branch", rn.p.Branch, "--", rn.p.RepoURL, dir)
+	cmd.Dir = filepath.Dir(dir)
+	if err := rn.stream(cmd); err != nil {
+		cleanup()
+		hint := ""
+		if len(rn.auth) == 0 {
+			hint = "; depo gizliyse erişim token'ı gir"
+		}
+		if cctx.Err() == context.DeadlineExceeded {
+			return "", "", errors.New("git clone 15 dakikada bitmedi")
+		}
+		return "", "", fmt.Errorf("git clone başarısız (%v): adresi, dal adını ve erişim izinlerini kontrol et%s", err, hint)
+	}
+	// git, çalıştıran kullanıcı olarak çalıştığı için klonlanan dosyaların sahibi zaten odur.
+	to, _ = rn.gitOut(ctx, "rev-parse", "HEAD")
+	msg, _ = rn.gitOut(ctx, "log", "-1", "--format=%s")
+	l.line("  %s · %s", short(to), msg)
+	return to, msg, nil
 }
 
 func (rn *runner) who() string {
@@ -783,7 +1120,7 @@ func stripCR(b []byte) []byte {
 
 func (rn *runner) gitOut(ctx context.Context, args ...string) (string, error) {
 	a := append([]string{"-c", "safe.directory=" + rn.p.Dir}, args...)
-	out, err := rn.command(ctx, "git", a...).CombinedOutput()
+	out, err := rn.gitCommand(ctx, a...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -802,7 +1139,7 @@ func (rn *runner) git(ctx context.Context, target string) (from, to, msg string,
 	}
 	if target == "" {
 		l.line("▶ git: origin/%s çekiliyor", rn.p.Branch)
-		cmd := rn.command(ctx, "git", "-c", "safe.directory="+rn.p.Dir, "fetch", "--prune", "origin", rn.p.Branch)
+		cmd := rn.gitCommand(ctx, "-c", "safe.directory="+rn.p.Dir, "fetch", "--prune", "origin", rn.p.Branch)
 		if err := rn.stream(cmd); err != nil {
 			return from, from, "", fmt.Errorf("git fetch başarısız (%v); depoya erişim (SSH anahtarı / token) gerekiyor olabilir", err)
 		}

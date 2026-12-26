@@ -206,10 +206,12 @@ func (s *Server) handleLogRuleSave(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	err := logrules.Validate(&rule)
 	if err == nil {
+		// Update'in dönüşü (diske yazma hatası) kapanış içindeki hatayı ezmesin
+		var inner error
 		err = s.set.Update(func(c *settings.Settings) {
 			if id == "" {
 				if len(c.LogRules) >= 20 {
-					err = apiErr("en fazla 20 kural eklenebilir")
+					inner = apiErr("en fazla 20 kural eklenebilir")
 					return
 				}
 				rule.ID = newRuleID()
@@ -223,8 +225,11 @@ func (s *Server) handleLogRuleSave(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			err = apiErr("kural bulunamadı")
+			inner = apiErr("kural bulunamadı")
 		})
+		if inner != nil {
+			err = inner
+		}
 	}
 	si := sess(r)
 	s.st.Audit(si.Username, clientIP(r), map[bool]string{true: "log kuralı ekle", false: "log kuralı düzenle"}[id == ""],

@@ -24,3 +24,4 @@ Sadece en son sürüm güvenlik düzeltmesi alır. Panelin **Güncellemeler** sa
 - Paneli **asla** doğrudan internete açma (`PANEL_ADDR` her zaman `127.0.0.1` olmalı)
 - Önüne Cloudflare Access, VPN veya benzeri bir kimlik doğrulama katmanı koy
 - 2FA sırrını ve `/var/lib/kokpit` klasörünü kimseyle paylaşma
+- Cloudflare API token'ı kullanıyorsan sadece gereken izinleri ver, kendi alan adlarınla sınırla ve mümkünse sunucunun IP'sine kilitle ([REHBER.md](REHBER.md#8-cloudflare-api-token-isteğe-bağlı))

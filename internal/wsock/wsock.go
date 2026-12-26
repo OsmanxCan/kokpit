@@ -1,4 +1,7 @@
-package terminal
+// Package wsock basit bir WebSocket (RFC 6455) sunucu uygulaması: metin/ikili
+// çerçeveler, ping/pong ve kapatma. Parçalı (fragmented) mesajları birleştirir.
+// Web terminali ve Sohbet kullanır.
+package wsock
 
 import (
 	"bufio"
@@ -14,9 +17,6 @@ import (
 	"time"
 )
 
-// Basit bir WebSocket (RFC 6455) sunucu uygulaması: metin/ikili çerçeveler,
-// ping/pong ve kapatma. Parçalı (fragmented) mesajları birleştirir.
-
 const (
 	opCont   = 0x0
 	opText   = 0x1
@@ -28,10 +28,20 @@ const (
 
 const maxMessage = 1 << 20
 
+// Conn bir WebSocket bağlantısı. Yazmalar eşzamanlı güvenlidir; Read tek bir
+// goroutine'den çağrılmalıdır.
 type Conn struct {
 	c   net.Conn
 	br  *bufio.Reader
 	wmu sync.Mutex
+
+	// MaxMessage istemciden kabul edilen en büyük mesaj (0 = 1 MB).
+	MaxMessage int
+	// ReadIdle > 0 ise her çerçeveden önce okuma süre sınırı yenilenir: bu kadar
+	// süre hiçbir çerçeve (pong dahil) gelmezse Read hata döner.
+	ReadIdle time.Duration
+	// WriteTimeout bir çerçevenin en uzun yazılma süresi (0 = 30 sn).
+	WriteTimeout time.Duration
 }
 
 var ErrBadHandshake = errors.New("geçersiz WebSocket isteği")
@@ -86,7 +96,14 @@ func headerHas(h http.Header, k, v string) bool {
 func (c *Conn) Read() (op byte, data []byte, err error) {
 	var msg []byte
 	var msgOp byte
+	limit := uint64(maxMessage)
+	if c.MaxMessage > 0 {
+		limit = uint64(c.MaxMessage)
+	}
 	for {
+		if c.ReadIdle > 0 {
+			c.c.SetReadDeadline(time.Now().Add(c.ReadIdle))
+		}
 		var h [2]byte
 		if _, err := io.ReadFull(c.br, h[:]); err != nil {
 			return 0, nil, err
@@ -112,7 +129,7 @@ func (c *Conn) Read() (op byte, data []byte, err error) {
 		if !masked {
 			return 0, nil, errors.New("istemci çerçevesi maskesiz")
 		}
-		if n > maxMessage || uint64(len(msg))+n > maxMessage {
+		if n > limit || uint64(len(msg))+n > limit {
 			return 0, nil, errors.New("mesaj çok büyük")
 		}
 		var mask [4]byte
@@ -161,7 +178,11 @@ func (c *Conn) write(op byte, p []byte) error {
 		h = append(h, 127)
 		h = binary.BigEndian.AppendUint64(h, uint64(n))
 	}
-	c.c.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	wt := c.WriteTimeout
+	if wt <= 0 {
+		wt = 30 * time.Second
+	}
+	c.c.SetWriteDeadline(time.Now().Add(wt))
 	if _, err := c.c.Write(append(h, p...)); err != nil {
 		return err
 	}
@@ -181,3 +202,7 @@ func (c *Conn) Close(code uint16, reason string) {
 	c.write(opClose, append(p, reason...))
 	c.c.Close()
 }
+
+// Abort bağlantıyı kapatma çerçevesi göndermeden hemen kapatır (yavaş istemci:
+// süren bir yazmayı da sonlandırır).
+func (c *Conn) Abort() { c.c.Close() }

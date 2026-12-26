@@ -6,12 +6,14 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/OsmanxCan/kokpit/internal/config"
+	"github.com/OsmanxCan/kokpit/internal/crypt"
 	"github.com/OsmanxCan/kokpit/internal/files"
 )
 
@@ -52,6 +54,20 @@ type Settings struct {
 	PortScan      PortScan         `json:"portScan"`
 	CFToken       string           `json:"cfToken"` // Cloudflare API token (isteğe bağlı)
 	LogRules      []LogRule        `json:"logRules"`
+	Workspace     Workspace        `json:"workspace"` // 0.7: çalışma alanı (kapalıyken sadece yöneticiler giriş yapar)
+	// DBAllowedHosts yönetici olmayanların veritabanı bağlantısı açabileceği adresler
+	// (tam ad, IP veya CIDR). Boşsa yönetici olmayanlar yeni adrese bağlantı açamaz.
+	DBAllowedHosts []string `json:"dbAllowedHosts"`
+}
+
+// Workspace çalışma alanı ayarları. ConnID, Database uygulamasındaki bağlantılardan
+// çalışma alanı veritabanı olarak seçilenin kimliğidir.
+type Workspace struct {
+	Enabled bool   `json:"enabled"`
+	ConnID  string `json:"connId"`
+	// DefaultQuotaGB kişisel dosyalar için varsayılan kota (GB; 0 = sınırsız).
+	// Kullanıcıya özel kota (store.User.QuotaBytes) varsa o geçerlidir.
+	DefaultQuotaGB int `json:"defaultQuotaGB,omitempty"`
 }
 
 // LogRule uygulama logundan IP engelleme kuralı.
@@ -84,6 +100,7 @@ type Store struct {
 	mu   sync.RWMutex
 	path string
 	s    Settings
+	box  *crypt.Box // Cloudflare ve Telegram token'ları diskte şifreli (bellekte düz)
 }
 
 // Open settings.json'u okur; yoksa config.env değerleriyle oluşturur.
@@ -93,12 +110,32 @@ func Open(dir string, cfg *config.Config) (*Store, error) {
 			DefaultStorage = abs
 		}
 	}
-	st := &Store{path: filepath.Join(dir, "settings.json")}
+	box, berr := crypt.OpenBox(dir)
+	if berr != nil {
+		return nil, berr
+	}
+	st := &Store{path: filepath.Join(dir, "settings.json"), box: box}
 	b, err := os.ReadFile(st.path)
+	legacy := false
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(b, &st.s); err != nil {
 			return nil, err
+		}
+		// Diskte şifreli token'ları çöz; eski sürümlerden kalan düz metni işaretle (aşağıda şifreli yazılır)
+		for _, t := range []*string{&st.s.Telegram.Token, &st.s.CFToken} {
+			if *t == "" {
+				continue
+			}
+			if !crypt.IsSealed(*t) {
+				legacy = true
+				continue
+			}
+			plain, err := box.Open(*t)
+			if err != nil {
+				return nil, fmt.Errorf("settings.json: token çözülemedi: %w", err)
+			}
+			*t = plain
 		}
 	case os.IsNotExist(err):
 		st.s = Settings{
@@ -122,7 +159,7 @@ func Open(dir string, cfg *config.Config) (*Store, error) {
 			}
 		}
 	}
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || legacy {
 		if err := st.save(); err != nil {
 			return nil, err
 		}
@@ -206,7 +243,18 @@ var DefaultStorage = "/srv/kokpit-depo"
 const serverStorage = "/srv/kokpit-depo"
 
 func (st *Store) save() error {
-	b, err := json.MarshalIndent(st.s, "", "  ")
+	disk := st.s
+	for _, t := range []*string{&disk.Telegram.Token, &disk.CFToken} {
+		if *t == "" {
+			continue
+		}
+		sealed, err := st.box.Seal(*t)
+		if err != nil {
+			return err
+		}
+		*t = sealed
+	}
+	b, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -230,6 +278,7 @@ func (st *Store) Get() Settings {
 	c.FileRoots = append([]files.Root{}, st.s.FileRoots...)
 	c.PortScan.Whitelist = append([]string{}, st.s.PortScan.Whitelist...)
 	c.LogRules = append([]LogRule{}, st.s.LogRules...)
+	c.DBAllowedHosts = append([]string{}, st.s.DBAllowedHosts...)
 	return c
 }
 

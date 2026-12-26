@@ -3,25 +3,100 @@
 package store
 
 import (
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/OsmanxCan/kokpit/internal/userref"
 )
 
 type User struct {
+	// ID değişmez kullanıcı kimliği ("u_" + 20 onaltılık karakter). Çalışma alanı
+	// veritabanı kullanıcıları bununla tutar; kullanıcı silinip aynı adla yeniden
+	// açılırsa yeni kimlik verilir, böylece yeni hesap eskisinin verisini devralmaz.
+	// Oluştururken verilir, eski kayıtlara okunurken atanıp kaydedilir; hiç değişmez.
+	ID         string `json:"id,omitempty"`
 	Username   string `json:"username"`
 	PassHash   string `json:"passHash"`
 	TOTPSecret string `json:"totpSecret"`
 	CreatedAt  int64  `json:"createdAt"`
 	UpdatedAt  int64  `json:"updatedAt"` // şifre/2FA değişince eski oturumlar geçersiz olur
+
+	// 0.7: rol, durum ve profil. Eski kayıtlarda bu alanlar yoktur; okunurken
+	// role=admin, status=active olarak tamamlanıp dosyaya yazılır.
+	Role        string `json:"role,omitempty"`
+	Status      string `json:"status,omitempty"` // active | invited | suspended
+	DisplayName string `json:"displayName,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Email       string `json:"email,omitempty"`
+	Phone       string `json:"phone,omitempty"`
+	Avatar      bool   `json:"avatar,omitempty"`
+	// 0.9: kişisel dosyalar kotası (bayt; 0 = varsayılan kota). Sadece yönetici değiştirir.
+	QuotaBytes int64 `json:"quotaBytes,omitempty"`
+	// 1.1: ana ekran tercihleri (duvar kağıdı, dock, widget'lar). nil = varsayılanlar.
+	Desktop *Desktop `json:"desktop,omitempty"`
+
+	// Davet: sadece token'ın SHA-256 özeti saklanır.
+	InviteHash    string `json:"inviteHash,omitempty"`
+	InviteExpires int64  `json:"inviteExpires,omitempty"`
+	// Davet tamamlanırken kurulan, henüz doğrulanmamış 2FA sırrı (davete bağlı).
+	InviteTOTP    string `json:"inviteTotp,omitempty"`
+	InviteTOTPExp int64  `json:"inviteTotpExp,omitempty"`
+}
+
+// Desktop kullanıcının ana ekran tercihleri. Değerler arayüzdeki kimliklerdir;
+// sunucu biçimlerini doğrular (bkz. server.desktopInput), anlamlarını arayüz bilir.
+type Desktop struct {
+	Wallpaper string   `json:"wallpaper,omitempty"`
+	Dock      []string `json:"dock"`
+	Widgets   []string `json:"widgets"`
+	// Kullanıcının yüklediği duvar kağıdının zamanı (0 = yok). Adres önbelleğini kırmak için de kullanılır.
+	Custom int64 `json:"custom,omitempty"`
+}
+
+// Kullanıcı durumları ve hazır rol kimlikleri.
+const (
+	StatusActive    = "active"
+	StatusInvited   = "invited"
+	StatusSuspended = "suspended"
+
+	RoleAdmin  = "admin"
+	RoleMember = "member"
+)
+
+// Public sırları (şifre özeti, 2FA, davet) temizlenmiş kopya.
+func (u User) Public() User {
+	u.PassHash, u.TOTPSecret, u.InviteHash, u.InviteTOTP, u.InviteTOTPExp = "", "", "", "", 0
+	return u
+}
+
+// migrateUser eski kaydı tamamlar (0.7: rol ve durum; 1.0: kimlik); değiştiyse true döner.
+func migrateUser(u *User) bool {
+	ch := false
+	if u.ID == "" {
+		u.ID, ch = userref.LegacyID(u.Username, u.CreatedAt), true
+	}
+	if u.Role == "" {
+		u.Role, ch = RoleAdmin, true
+	}
+	if u.Status == "" {
+		u.Status, ch = StatusActive, true
+	}
+	return ch
 }
 
 type Session struct {
 	TokenHash string `json:"tokenHash"`
 	Username  string `json:"username"`
+	// UserID oturumun açıldığı hesabın kimliği (1.0). Aynı adla yeniden açılan bir
+	// hesap eski hesabın oturumlarını kullanamaz. Eski oturumlarda boştur.
+	UserID    string `json:"userId,omitempty"`
 	IP        string `json:"ip"`
 	UA        string `json:"ua"`
 	CreatedAt int64  `json:"createdAt"`
@@ -172,6 +247,23 @@ func (s *Store) loadUsers() {
 	m := map[string]*User{}
 	if json.Unmarshal(b, &m) == nil {
 		s.users, s.usersMtime = m, fi.ModTime()
+		changed := false
+		for name, u := range m {
+			if u == nil {
+				delete(m, name)
+				changed = true
+				continue
+			}
+			if u.Username == "" {
+				u.Username = name
+			}
+			if migrateUser(u) {
+				changed = true
+			}
+		}
+		if changed { // eski kayıtları bir kez kalıcı olarak dönüştür
+			s.writeUsers()
+		}
 	}
 }
 
@@ -191,22 +283,177 @@ func (s *Store) UpsertUser(u User) error {
 	defer s.mu.Unlock()
 	s.loadUsers()
 	if old, ok := s.users[u.Username]; ok {
-		u.CreatedAt = old.CreatedAt
+		u.CreatedAt, u.ID = old.CreatedAt, old.ID // kimlik hiç değişmez
+	} else {
+		if userref.ReservedUsername(u.Username) {
+			return ErrReservedUsername
+		}
+		u.ID = s.newIDLocked()
 	}
 	if u.CreatedAt == 0 {
 		u.CreatedAt = Now()
 	}
+	migrateUser(&u)
 	u.UpdatedAt = Now()
 	s.users[u.Username] = &u
-	b, err := json.MarshalIndent(s.users, "", "  ")
-	if err != nil {
+	return s.writeUsers()
+}
+
+// ErrUserNotFound ModifyUser'da kullanıcı yoksa döner.
+var ErrUserNotFound = errors.New("kullanıcı bulunamadı")
+
+// ModifyUser kullanıcıyı kilit altında değiştirir. UpdatedAt değişmez, yani oturumlar
+// geçerli kalır (profil, rol, durum gibi değişiklikler için). fn hata dönerse hiçbir şey yazılmaz.
+// fn'e verilen check, aynı kilit altında diğer kullanıcıları görmek içindir (son yönetici kontrolü gibi).
+func (s *Store) ModifyUser(username string, fn func(u *User, all []User) error) (User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadUsers()
+	old, ok := s.users[username]
+	if !ok {
+		return User{}, ErrUserNotFound
+	}
+	cp := *old
+	all := make([]User, 0, len(s.users))
+	for _, x := range s.users {
+		all = append(all, *x)
+	}
+	if err := fn(&cp, all); err != nil {
+		return User{}, err
+	}
+	cp.Username, cp.ID = username, old.ID // ad ve kimlik değiştirilemez
+	s.users[username] = &cp
+	if err := s.writeUsers(); err != nil {
+		s.users[username] = old
+		return User{}, err
+	}
+	return cp, nil
+}
+
+// CreateUser yeni kullanıcı ekler; aynı adda kullanıcı varsa hata döner.
+func (s *Store) CreateUser(u User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadUsers()
+	if _, ok := s.users[u.Username]; ok {
+		return ErrUserExists
+	}
+	if userref.ReservedUsername(u.Username) {
+		return ErrReservedUsername
+	}
+	now := Now()
+	u.CreatedAt, u.UpdatedAt = now, now
+	u.ID = s.newIDLocked() // her zaman yeni kimlik (silinmiş bir kullanıcınınki asla)
+	migrateUser(&u)
+	s.users[u.Username] = &u
+	if err := s.writeUsers(); err != nil {
+		delete(s.users, u.Username)
 		return err
 	}
-	tmp := s.usersPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	return nil
+}
+
+// ErrUserExists aynı adda kullanıcı varken döner.
+var ErrUserExists = errors.New("bu kullanıcı adı zaten kullanılıyor")
+
+// ErrReservedUsername kullanıcı adı kimlik önekiyle ("u_") başlıyor.
+var ErrReservedUsername = errors.New("kullanıcı adı \"u_\" ile başlayamaz (kullanıcı kimlikleri için ayrılmış)")
+
+// newIDLocked mevcut kullanıcılarla çakışmayan yeni kimlik (s.mu kilitliyken).
+func (s *Store) newIDLocked() string {
+	for {
+		id := userref.NewID()
+		clash := false
+		for _, x := range s.users {
+			if x.ID == id {
+				clash = true
+				break
+			}
+		}
+		if !clash {
+			return id
+		}
+	}
+}
+
+// UserByID kimliğin kullanıcısı (silinmişse ok=false).
+func (s *Store) UserByID(id string) (User, bool) {
+	if id == "" {
+		return User{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadUsers()
+	for _, u := range s.users {
+		if u.ID == id {
+			return *u, true
+		}
+	}
+	return User{}, false
+}
+
+// UserIDs bütün kullanıcıların kullanıcı adı → kimlik eşlemesi (davetliler ve
+// askıdakiler dahil; çalışma alanı veritabanı taşıması için).
+func (s *Store) UserIDs() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadUsers()
+	out := make(map[string]string, len(s.users))
+	for name, u := range s.users {
+		out[name] = u.ID
+	}
+	return out
+}
+
+// DeleteUserChecked kullanıcıyı ve oturumlarını, fn (kilit altında, tüm kullanıcılarla)
+// izin verirse siler.
+func (s *Store) DeleteUserChecked(username string, fn func(u User, all []User) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadUsers()
+	u, ok := s.users[username]
+	if !ok {
+		return ErrUserNotFound
+	}
+	all := make([]User, 0, len(s.users))
+	for _, x := range s.users {
+		all = append(all, *x)
+	}
+	if fn != nil {
+		if err := fn(*u, all); err != nil {
+			return err
+		}
+	}
+	delete(s.users, username)
+	if err := s.writeUsers(); err != nil {
+		s.users[username] = u
 		return err
 	}
-	return os.Rename(tmp, s.usersPath)
+	for k, x := range s.d.Sessions {
+		if x.Username == username {
+			delete(s.d.Sessions, k)
+		}
+	}
+	s.touch()
+	return nil
+}
+
+// FindInvite davet token özetine sahip kullanıcıyı bulur (sabit zamanlı karşılaştırma).
+func (s *Store) FindInvite(hash string) (User, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadUsers()
+	var found *User
+	for _, u := range s.users {
+		if u.InviteHash != "" && len(u.InviteHash) == len(hash) &&
+			subtle.ConstantTimeCompare([]byte(u.InviteHash), []byte(hash)) == 1 {
+			found = u
+		}
+	}
+	if found == nil {
+		return User{}, false
+	}
+	return *found, true
 }
 
 // writeUsers users.json'u atomik yazar (s.mu kilitliyken çağrılır).
@@ -222,14 +469,14 @@ func (s *Store) writeUsers() error {
 	return os.Rename(tmp, s.usersPath)
 }
 
-// Users kullanıcıları (sırları olmadan) listeler.
+// Users kullanıcıları (sırları olmadan) listeler. InviteExpires korunur.
 func (s *Store) Users() []User {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadUsers()
 	out := []User{}
 	for _, u := range s.users {
-		out = append(out, User{Username: u.Username, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt})
+		out = append(out, u.Public())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
 	return out
@@ -306,15 +553,36 @@ func (s *Store) DeleteSessionsExcept(th string) int {
 	return n
 }
 
-func (s *Store) DeleteUserSessions(username string) {
+// DeleteUserSessions kullanıcının oturumlarını siler (except hariç); silinen sayıyı döner.
+func (s *Store) DeleteUserSessions(username string, except ...string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := 0
 	for k, x := range s.d.Sessions {
-		if x.Username == username {
+		if x.Username == username && (len(except) == 0 || k != except[0]) {
 			delete(s.d.Sessions, k)
+			n++
 		}
 	}
 	s.touch()
+	return n
+}
+
+// LastSeen kullanıcının oturumları arasındaki en son görülme zamanı (0 = hiç).
+func (s *Store) LastSeen() map[string]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := Now()
+	out := map[string]int64{}
+	for _, x := range s.d.Sessions {
+		if now > x.ExpiresAt {
+			continue
+		}
+		if x.LastSeen > out[x.Username] {
+			out[x.Username] = x.LastSeen
+		}
+	}
+	return out
 }
 
 func (s *Store) Sessions() []Session {
@@ -505,6 +773,30 @@ func (s *Store) Get(k string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.d.KV[k]
+}
+
+// KeysWithPrefix önekle başlayan anahtarlar.
+func (s *Store) KeysWithPrefix(prefix string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for k := range s.d.KV {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DeleteKey anahtarı siler.
+func (s *Store) DeleteKey(k string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.d.KV[k]; ok {
+		delete(s.d.KV, k)
+		s.touch()
+	}
 }
 
 func (s *Store) Set(k, v string) {

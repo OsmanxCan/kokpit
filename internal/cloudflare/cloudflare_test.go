@@ -62,6 +62,11 @@ func (f *fakeCF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]string{"id": id})
 	case strings.Contains(p, "/firewall/access_rules/rules/") && r.Method == "DELETE":
 		id := p[strings.LastIndex(p, "/")+1:]
+		if _, found := f.rules[id]; !found {
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(map[string]any{"success": false, "errors": []map[string]any{{"code": 10001, "message": "firewallaccessrules.api.not_found"}}})
+			return
+		}
 		delete(f.rules, id)
 		ok(map[string]string{"id": id})
 	default:
@@ -125,5 +130,27 @@ func TestClient(t *testing.T) {
 	}
 	if c.SetUnderAttack("yok", true) == nil {
 		t.Fatal("bilinmeyen alan adı kabul edildi")
+	}
+}
+
+func TestUnbanManuallyDeleted(t *testing.T) {
+	f := &fakeCF{rules: map[string]string{}, level: "medium"}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := Open(t.TempDir(), func() string { return "iyi-token" })
+	c.API = srv.URL
+	if err := c.BanIP("2001:DB8::7", "x", 0, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// aynı IP farklı yazımla ikinci kez engellenmez
+	if err := c.BanIP("2001:db8:0::7", "x", 0, "admin"); err != nil || len(f.rules) != 1 || !c.Banned("2001:db8::7") {
+		t.Fatalf("normalleştirme: %v %v %+v", err, f.rules, c.Bans())
+	}
+	// kural Cloudflare panelinden elle silinmiş: kaldırma yine başarılı olmalı (sonsuza dek takılmasın)
+	f.mu.Lock()
+	f.rules = map[string]string{}
+	f.mu.Unlock()
+	if err := c.UnbanIP("2001:db8::7"); err != nil || len(c.Bans()) != 0 {
+		t.Fatalf("elle silinmiş kural: %v %+v", err, c.Bans())
 	}
 }

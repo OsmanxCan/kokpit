@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -27,26 +28,69 @@ type Rule struct {
 
 type Config struct {
 	Path     string `json:"path"`
-	TunnelID string `json:"tunnelId"`
+	TunnelID string `json:"tunnelId"` // config.yml'deki "tunnel:" değeri (UUID veya tünel adı)
+	Creds    string `json:"credentialsFile,omitempty"`
 	Rules    []Rule `json:"rules"`
 	raw      string
 }
 
-var execStartRe = regexp.MustCompile(`--config[= ]+(\S+)`)
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// ConfigPath cloudflared servisinin kullandığı ayar dosyasını bulur.
-func ConfigPath() string {
-	if out, err := exec.Command("systemctl", "cat", "cloudflared").Output(); err == nil {
-		if m := execStartRe.FindStringSubmatch(string(out)); m != nil {
-			return m[1]
+// UUID tünelin kimliği. "tunnel:" alanına tünelin adı yazılmışsa kimlik bilgi dosyasının
+// adından (<UUID>.json) bulunur. DNS CNAME hedefi (<UUID>.cfargotunnel.com) için gerekir;
+// bulunamazsa boş döner.
+func (c *Config) UUID() string {
+	if uuidRe.MatchString(c.TunnelID) {
+		return strings.ToLower(c.TunnelID)
+	}
+	if c.Creds != "" {
+		if b := strings.TrimSuffix(filepath.Base(c.Creds), ".json"); uuidRe.MatchString(b) {
+			return strings.ToLower(b)
 		}
+	}
+	return ""
+}
+
+var (
+	execStartRe = regexp.MustCompile(`--config[= ]+["']?([^\s"']+)`)
+	tokenRe     = regexp.MustCompile(`(?m)^ExecStart=.*\s--token(?:[= ]|$)`)
+)
+
+func unitText() string {
+	out, err := exec.Command("systemctl", "cat", "cloudflared").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+func configPathFrom(unit string) string {
+	if m := execStartRe.FindStringSubmatch(unit); m != nil {
+		return m[1]
 	}
 	return DefaultConfig
 }
 
+// ConfigPath cloudflared servisinin kullandığı ayar dosyasını bulur.
+func ConfigPath() string { return configPathFrom(unitText()) }
+
+// remoteManagedUnit servis tokenla (--token, Cloudflare panelinden yönetilen tünel) ve
+// yerel ayar dosyası verilmeden mi çalışıyor. Bu durumda config.yml'deki ingress kuralları
+// kullanılmaz; dosyayı değiştirmek hiçbir şeyi yönlendirmez.
+func remoteManagedUnit(unit string) bool {
+	return tokenRe.MatchString(unit) && !execStartRe.MatchString(unit)
+}
+
+// RemoteManaged cloudflared servisi Cloudflare panelinden (token ile) mi yönetiliyor.
+func RemoteManaged() bool { return remoteManagedUnit(unitText()) }
+
 // Available sunucuda yerel olarak yönetilen bir tünel var mı.
 func Available() (string, bool) {
-	p := ConfigPath()
+	unit := unitText()
+	p := configPathFrom(unit)
+	if remoteManagedUnit(unit) {
+		return p, false
+	}
 	_, err := os.Stat(p)
 	return p, err == nil
 }
@@ -73,6 +117,7 @@ func unquote(s string) string {
 func Parse(src string) *Config {
 	c := &Config{raw: src}
 	inIngress := false
+	itemIndent, keyIndent := -1, -1 // maddelerin ve maddenin kendi alanlarının girintisi
 	var cur *Rule
 	flush := func() {
 		if cur != nil {
@@ -89,20 +134,37 @@ func Parse(src string) *Config {
 		if indent == 0 && !strings.HasPrefix(t, "-") {
 			flush()
 			inIngress = strings.HasPrefix(t, "ingress:")
-			if k, v, ok := strings.Cut(t, ":"); ok && k == "tunnel" {
-				c.TunnelID = unquote(v)
+			itemIndent = -1
+			if k, v, ok := strings.Cut(t, ":"); ok {
+				switch k {
+				case "tunnel":
+					c.TunnelID = unquote(v)
+				case "credentials-file":
+					c.Creds = unquote(v)
+				}
 			}
 			continue
 		}
 		if !inIngress {
 			continue
 		}
-		if strings.HasPrefix(t, "- ") || t == "-" {
+		if (strings.HasPrefix(t, "- ") || t == "-") && (itemIndent < 0 || indent == itemIndent) {
+			itemIndent = indent
 			flush()
 			cur = &Rule{}
-			t = strings.TrimSpace(strings.TrimPrefix(t, "-"))
-			if t == "" {
+			rest := strings.TrimSpace(strings.TrimPrefix(t, "-"))
+			if rest == "" {
+				keyIndent = -1 // alanlar sonraki satırdan başlıyor
 				continue
+			}
+			keyIndent = len(ln) - len(strings.TrimLeft(ln[indent+1:], " "))
+			t = rest
+		} else if cur != nil {
+			if keyIndent < 0 {
+				keyIndent = indent
+			}
+			if indent != keyIndent {
+				continue // iç içe alanlar (originRequest altı, iç listeler vb.)
 			}
 		}
 		if cur == nil {
@@ -125,6 +187,15 @@ func Parse(src string) *Config {
 	return c
 }
 
+// wildcardMatch cloudflared'in joker kuralı ("*.example.com") host'u kapsıyor mu.
+func wildcardMatch(pattern, host string) bool {
+	pattern, host = strings.ToLower(pattern), strings.ToLower(host)
+	if !strings.HasPrefix(pattern, "*") {
+		return false
+	}
+	return strings.HasSuffix(host, pattern[1:]) && len(host) > len(pattern)-1
+}
+
 // Has hostname için bir kural var mı.
 func (c *Config) Has(host string) bool {
 	for _, r := range c.Rules {
@@ -139,6 +210,7 @@ func (c *Config) Has(host string) bool {
 func itemLines(lines []string) (items [][2]int, itemIndent string) {
 	inIngress := false
 	start := -1
+	itemCol := -1
 	for i, ln := range lines {
 		t := strings.TrimSpace(ln)
 		indent := len(ln) - len(strings.TrimLeft(ln, " "))
@@ -148,12 +220,14 @@ func itemLines(lines []string) (items [][2]int, itemIndent string) {
 				start = -1
 			}
 			inIngress = strings.HasPrefix(t, "ingress:")
+			itemCol = -1
 			continue
 		}
 		if !inIngress {
 			continue
 		}
-		if strings.HasPrefix(t, "- ") || t == "-" {
+		if (strings.HasPrefix(t, "- ") || t == "-") && (itemCol < 0 || indent == itemCol) {
+			itemCol = indent
 			if start >= 0 {
 				items = append(items, [2]int{start, i})
 			}
@@ -194,16 +268,27 @@ func (c *Config) WithRule(host, service string) (string, error) {
 	}
 	lines := strings.Split(c.raw, "\n")
 	items, ind := itemLines(lines)
+	if len(items) != len(c.Rules) {
+		return "", errors.New("tünel ayarı okunamadı")
+	}
 	if len(items) == 0 || c.Rules[len(c.Rules)-1].Hostname != "" {
 		return "", errors.New("tünel ayarında en sonda hostname'siz bir kural (örn. service: http_status:404) bulunamadı")
 	}
-	last := items[len(items)-1]
+	// cloudflared kuralları sırayla dener: yeni kural, onu kapsayan ilk joker kuralın
+	// (*.example.com) önüne eklenmezse hiç kullanılmaz.
+	at := items[len(items)-1]
+	for i, r := range c.Rules {
+		if wildcardMatch(r.Hostname, host) {
+			at = items[i]
+			break
+		}
+	}
 	// iç alanların girintisi: maddedeki "- " sonrasıyla hizalı
 	inner := ind + "  "
 	block := []string{ind + "- hostname: " + host, inner + "service: " + service}
-	out := append([]string{}, lines[:last[0]]...)
+	out := append([]string{}, lines[:at[0]]...)
 	out = append(out, block...)
-	out = append(out, lines[last[0]:]...)
+	out = append(out, lines[at[0]:]...)
 	return strings.Join(out, "\n"), nil
 }
 

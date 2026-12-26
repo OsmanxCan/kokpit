@@ -280,8 +280,10 @@ func New(rules func() []settings.LogRule) *Engine {
 		counts: map[string]map[string][]time.Time{}, status: map[string]string{}}
 }
 
+// sig kuralın tüm alanları: eşik, süre, işlem veya ad değişince de izleyici yeni
+// değerlerle yeniden başlasın (Feed kuralın başlatıldığı andaki kopyasını kullanır).
 func sig(r settings.LogRule) string {
-	return fmt.Sprintf("%s|%s|%s|%v|%v", r.Source, r.Path, r.Pattern, r.Regex, r.Enabled)
+	return fmt.Sprintf("%+v", r)
 }
 
 // Sync çalışan izleyicileri ayarlarla eşitler (eklenen/silinen/değişen kurallar).

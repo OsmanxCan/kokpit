@@ -66,6 +66,32 @@ type Ban struct {
 	Reason  string `json:"reason"`
 	Auto    bool   `json:"auto"`
 	By      string `json:"by"`
+	// Firewall kuralı kaldırılamadıysa kayıt silinmez (yoksa UFW'de sahipsiz kural kalır);
+	// sonraki Tick'lerde artan aralıklarla yeniden denenir.
+	Removing   bool   `json:"removing,omitempty"`   // elle kaldırma istendi
+	UnbanError string `json:"unbanError,omitempty"` // son kaldırma denemesinin hatası
+	UnbanTries int    `json:"unbanTries,omitempty"`
+	NextTry    int64  `json:"nextTry,omitempty"` // bir sonraki deneme zamanı (unix)
+}
+
+// due kaydın firewall'dan kaldırılması gerekiyor mu (süresi doldu veya elle istendi).
+func (b Ban) due(now int64) bool {
+	return b.Removing || (b.Until > 0 && now >= b.Until)
+}
+
+// unbanBackoff n. başarısız denemeden sonra beklenecek süre: 1, 2, 4 ... en fazla 60 dakika.
+func unbanBackoff(n int) time.Duration {
+	if n < 1 {
+		n = 1
+	}
+	if n > 7 {
+		return time.Hour
+	}
+	d := time.Minute << (n - 1)
+	if d > time.Hour {
+		d = time.Hour
+	}
+	return d
 }
 
 type state struct {
@@ -99,7 +125,8 @@ type Engine struct {
 	OnScan    func(Scan) // hedefli tarama bildirimi
 	resolver  func(ctx context.Context, ip string) (string, bool)
 
-	logRule  string // "aktif" | hata mesajı
+	logRule  string          // "aktif" | hata mesajı
+	unbusy   map[string]bool // kaldırma denemesi süren IP'ler
 	dirty    bool
 	idSeq    int
 	lookupMu sync.Mutex
@@ -113,7 +140,8 @@ type rdnsEntry struct {
 }
 
 func Open(dataDir string, cfg func() settings.PortScan) *Engine {
-	e := &Engine{path: filepath.Join(dataDir, "portscan.json"), tracks: map[string]*track{}, cfg: cfg, rdns: map[string]rdnsEntry{}}
+	e := &Engine{path: filepath.Join(dataDir, "portscan.json"), tracks: map[string]*track{}, cfg: cfg, rdns: map[string]rdnsEntry{},
+		unbusy: map[string]bool{}}
 	if b, err := os.ReadFile(e.path); err == nil {
 		json.Unmarshal(b, &e.st)
 	}
@@ -347,25 +375,61 @@ func (e *Engine) Tick(now time.Time) {
 			e.closeLocked(ip, t)
 		}
 	}
-	var expired []string
-	keep := e.st.Bans[:0]
+	var due []string
 	for _, b := range e.st.Bans {
-		if b.Until > 0 && now.Unix() >= b.Until {
-			expired = append(expired, b.IP)
-			e.dirty = true
+		if b.due(now.Unix()) && now.Unix() >= b.NextTry && !e.unbusy[b.IP] {
+			due = append(due, b.IP)
+			e.unbusy[b.IP] = true
+		}
+	}
+	e.saveLocked()
+	e.mu.Unlock()
+	for _, ip := range due {
+		e.tryUnban(ip, now)
+	}
+}
+
+// tryUnban kuralı firewall'dan kaldırmayı dener. Başarılı olursa (veya kural zaten yoksa)
+// kaydı siler; olmazsa kaydı hata bilgisiyle tutar ve bir sonraki denemeyi erteler.
+// Çağıran, IP'yi e.unbusy'ye eklemiş olmalıdır.
+func (e *Engine) tryUnban(ip string, now time.Time) error {
+	var err error
+	if e.UnbanFunc != nil {
+		err = e.UnbanFunc(ip)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.unbusy, ip)
+	for i := range e.st.Bans {
+		if e.st.Bans[i].IP != ip {
 			continue
 		}
-		keep = append(keep, b)
-	}
-	e.st.Bans = keep
-	e.saveLocked()
-	unban := e.UnbanFunc
-	e.mu.Unlock()
-	for _, ip := range expired {
-		if unban != nil {
-			unban(ip)
+		b := &e.st.Bans[i]
+		if err != nil {
+			b.UnbanTries++
+			b.UnbanError = err.Error()
+			b.NextTry = now.Add(unbanBackoff(b.UnbanTries)).Unix()
+			e.dirty = true
+			e.saveLocked()
+			return err
 		}
+		if !b.due(now.Unix()) {
+			break // bu arada yeniden engellendi; kaydı silme
+		}
+		e.st.Bans = append(e.st.Bans[:i], e.st.Bans[i+1:]...)
+		for j := range e.st.Scans {
+			if e.st.Scans[j].IP == ip {
+				e.st.Scans[j].Banned = false
+			}
+		}
+		if t := e.tracks[ip]; t != nil && t.scan != nil {
+			t.scan.Banned = false
+		}
+		e.dirty = true
+		e.saveLocked()
+		return nil
 	}
+	return err
 }
 
 // ---------- sınıflandırma ----------
@@ -537,11 +601,22 @@ func (e *Engine) ban(ip, reason string, hours int, auto bool, by string) error {
 		return fmt.Errorf("%s engellenemez: %s", ip, why)
 	}
 	e.mu.Lock()
+	if e.unbusy[ip] {
+		e.mu.Unlock()
+		return fmt.Errorf("%s için engel kaldırma işlemi sürüyor, biraz sonra tekrar dene", ip)
+	}
 	for _, b := range e.st.Bans {
-		if b.IP == ip {
+		if b.IP != ip {
+			continue
+		}
+		if !b.due(time.Now().Unix()) {
 			e.mu.Unlock()
 			return nil // zaten engelli
 		}
+		// kaldırılmayı bekleyen (kaldırılamamış) engel: kural büyük olasılıkla duruyor,
+		// yine de garanti olsun diye tekrar eklenir; eski kayıt ancak ekleme başarılı
+		// olursa yenisiyle değiştirilir
+		break
 	}
 	e.mu.Unlock()
 	if e.BanFunc == nil {
@@ -555,7 +630,13 @@ func (e *Engine) ban(ip, reason string, hours int, auto bool, by string) error {
 		b.Until = time.Now().Add(time.Duration(hours) * time.Hour).Unix()
 	}
 	e.mu.Lock()
-	e.st.Bans = append(e.st.Bans, b)
+	keep := e.st.Bans[:0]
+	for _, x := range e.st.Bans {
+		if x.IP != ip {
+			keep = append(keep, x)
+		}
+	}
+	e.st.Bans = append(keep, b)
 	for i := range e.st.Scans {
 		if e.st.Scans[i].IP == ip {
 			e.st.Scans[i].Banned = true
@@ -575,32 +656,32 @@ func (e *Engine) Ban(ip, reason string, hours int, by string) error {
 	return e.ban(ip, reason, hours, false, by)
 }
 
-// Unban engeli kaldırır.
+// Unban engeli kaldırır. Firewall kuralı kaldırılamazsa kayıt silinmez; "kaldırılıyor"
+// olarak işaretlenir ve arka planda (Tick) yeniden denenir.
 func (e *Engine) Unban(ip string) error {
 	e.mu.Lock()
 	found := false
-	keep := e.st.Bans[:0]
-	for _, b := range e.st.Bans {
-		if b.IP == ip {
+	for i := range e.st.Bans {
+		if e.st.Bans[i].IP == ip {
 			found = true
-			continue
-		}
-		keep = append(keep, b)
-	}
-	e.st.Bans = keep
-	for i := range e.st.Scans {
-		if e.st.Scans[i].IP == ip {
-			e.st.Scans[i].Banned = false
+			e.st.Bans[i].Removing = true
+			e.st.Bans[i].NextTry = 0
 		}
 	}
+	if !found {
+		e.mu.Unlock()
+		return fmt.Errorf("%s Kokpit tarafından engellenmemiş", ip)
+	}
+	if e.unbusy[ip] {
+		e.mu.Unlock()
+		return fmt.Errorf("%s için kaldırma işlemi zaten sürüyor", ip)
+	}
+	e.unbusy[ip] = true
 	e.dirty = true
 	e.saveLocked()
 	e.mu.Unlock()
-	if !found {
-		return fmt.Errorf("%s Kokpit tarafından engellenmemiş", ip)
-	}
-	if e.UnbanFunc != nil {
-		return e.UnbanFunc(ip)
+	if err := e.tryUnban(ip, time.Now()); err != nil {
+		return fmt.Errorf("firewall kuralı kaldırılamadı, engel kaydı tutuldu ve tekrar denenecek: %w", err)
 	}
 	return nil
 }
@@ -637,9 +718,16 @@ func (e *Engine) Report(since time.Duration, buckets int) Report {
 			all = append(all, *t.scan)
 		}
 	}
-	r := Report{Scans: []Scan{}, Hourly: make([]int, buckets), HourlyI: make([]int, buckets), LogRule: e.logRule}
+	r := Report{Scans: []Scan{}, LogRule: e.logRule}
 	ips := map[string]bool{}
+	if buckets < 1 {
+		buckets = 1
+	}
+	r.Hourly, r.HourlyI = make([]int, buckets), make([]int, buckets)
 	bsec := int64(since.Seconds()) / int64(buckets)
+	if bsec < 1 {
+		bsec = 1
+	}
 	seen := map[string]bool{}
 	for i := len(all) - 1; i >= 0; i-- {
 		s := all[i]
@@ -655,6 +743,9 @@ func (e *Engine) Report(since time.Duration, buckets int) Report {
 		idx := buckets - 1 - int((now.Unix()-s.Start)/bsec)
 		if idx < 0 {
 			idx = 0
+		}
+		if idx >= buckets { // saat geri alındıysa başlangıç "gelecekte" görünebilir
+			idx = buckets - 1
 		}
 		if s.Kind == "internet" {
 			r.Internet++

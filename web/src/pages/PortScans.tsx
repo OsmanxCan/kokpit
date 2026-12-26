@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { RefreshCw, Settings2, ShieldBan, ShieldCheck, ChevronDown, ChevronRight, Radar, Globe2 } from 'lucide-react'
+import { RefreshCw, Settings2, ShieldBan, ShieldCheck, ChevronDown, ChevronRight, Radar, Globe2, TriangleAlert } from 'lucide-react'
 import { api, type IPBan, type PortScanSettings, type Scan, type ScanResp } from '../lib/api'
 import { usePoll } from '../lib/hooks'
 import { ago, dateTime } from '../lib/format'
@@ -59,7 +59,8 @@ function SettingsDialog({ open, s, onClose, onSaved }: { open: boolean; s: PortS
   const [wl, setWl] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  useEffect(() => { if (open) { setF(s); setWl(s.whitelist.join('\n')); setErr('') } }, [open, s])
+  // Sadece pencere açılınca doldur: sayfa 20 sn'de bir yenilendiğinde yazılanlar silinmesin.
+  useEffect(() => { if (open) { setF(s); setWl((s.whitelist ?? []).join('\n')); setErr('') } }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   async function save() {
     setBusy(true); setErr('')
     try {
@@ -123,14 +124,14 @@ function ScanRow({ s, onBan, onUnban, internet }: { s: Scan; onBan: (ip: string)
   return (
     <li className="border-t">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2.5 text-sm">
-        <button onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 basis-64 items-center gap-2 text-left cursor-pointer">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 flex-1 basis-64 items-center gap-2 text-left cursor-pointer">
           {open ? <ChevronDown size={14} className="shrink-0 text-muted-foreground" /> : <ChevronRight size={14} className="shrink-0 text-muted-foreground" />}
           <span className="font-mono text-xs">{s.ip}</span>
           <span className="truncate text-muted-foreground">{flag(s.cc)} {countryName(s.cc)}</span>
           {s.open && <Tag tone="mavi">sürüyor</Tag>}
         </button>
         <span className="w-24 text-right tabular-nums">{nf.format(s.ports)} port</span>
-        <span className="w-40"><TypeTags types={s.types} /></span>
+        <span className="w-40"><TypeTags types={s.types ?? []} /></span>
         <span className="w-28 text-xs text-muted-foreground" title={dateTime(s.start)}>{ago(s.start)}</span>
         {!internet && (
           <span className="w-28 text-right">
@@ -143,13 +144,13 @@ function ScanRow({ s, onBan, onUnban, internet }: { s: Scan; onBan: (ip: string)
       {open && (
         <div className="space-y-2 bg-muted/30 px-6 pb-3 pt-1 pl-12 text-sm">
           <div className="text-muted-foreground">
-            {internet ? <>Ters DNS: <span className="font-mono text-foreground">{s.rdns}</span></> : <>Neden hedefli: <span className="text-foreground">{s.reason}</span>{s.ssh && ' · SSH’a da giriş denedi'}</>}
+            {internet ? <>Ters DNS: <span className="font-mono text-foreground">{s.rdns || '—'}</span></> : <>Neden hedefli: <span className="text-foreground">{s.reason}</span>{s.ssh && ' · SSH’a da giriş denedi'}</>}
             {!internet && s.rdns && <> · Ters DNS: <span className="font-mono">{s.rdns}</span></>}
           </div>
           <div className="text-muted-foreground">{dateTime(s.start)} – {dateTime(s.end)} · {nf.format(s.packets)} paket</div>
           <div className="flex flex-wrap gap-1">
-            {s.sample.map((p) => <span key={p} className="rounded bg-background px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-border">{p}</span>)}
-            {s.ports > s.sample.length && <span className="px-1.5 py-0.5 text-xs text-muted-foreground">+{nf.format(s.ports - s.sample.length)} port daha</span>}
+            {(s.sample ?? []).map((p) => <span key={p} className="rounded bg-background px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-border">{p}</span>)}
+            {s.ports > (s.sample ?? []).length && <span className="px-1.5 py-0.5 text-xs text-muted-foreground">+{nf.format(s.ports - (s.sample ?? []).length)} port daha</span>}
           </div>
         </div>
       )}
@@ -192,8 +193,16 @@ function BanList({ bans, onUnban }: { bans: IPBan[]; onUnban: (ip: string) => vo
             <li key={b.ip} className="flex flex-wrap items-center gap-3 border-t px-6 py-2.5 text-sm">
               <span className="font-mono text-xs">{b.ip}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">{b.reason} · {b.auto ? 'otomatik' : b.by}</span>
-              <span className="text-xs text-muted-foreground">{b.until ? `${dateTime(b.until)} tarihine kadar` : 'kalıcı'}</span>
-              <ConfirmButton size="sm" variant="ghost" onConfirm={() => onUnban(b.ip)} confirmText="Kaldırılsın mı?">Kaldır</ConfirmButton>
+              {b.unbanError
+                ? <Tag tone="kirmizi"><TriangleAlert size={12} /> {b.removing ? 'Kaldırılamadı' : 'Süresi doldu, kaldırılamadı'}</Tag>
+                : <span className="text-xs text-muted-foreground">{b.until ? `${dateTime(b.until)} tarihine kadar` : 'kalıcı'}</span>}
+              <ConfirmButton size="sm" variant="ghost" onConfirm={() => onUnban(b.ip)} confirmText="Kaldırılsın mı?">{b.unbanError ? 'Tekrar dene' : 'Kaldır'}</ConfirmButton>
+              {b.unbanError && (
+                <p className="basis-full text-xs text-destructive">
+                  Firewall kuralı kaldırılamadı: <span className="font-mono">{b.unbanError}</span>. Kayıt silinmedi
+                  ({b.unbanTries ?? 1}. deneme){b.nextTry ? `; ${dateTime(b.nextTry)} civarında kendiliğinden tekrar denenecek` : ''}.
+                </p>
+              )}
             </li>
           ))}
         </ul>
@@ -211,7 +220,7 @@ export function PortScans({ switcher }: { switcher: ReactNode }) {
   const [limit, setLimit] = useState(30)
 
   async function unban(ip: string) {
-    try { await api.del(`/api/security/bans/${encodeURIComponent(ip)}`); toast.ok(`${ip} engeli kaldırıldı`); reload() } catch (e) { toast.err((e as Error).message) }
+    try { await api.del(`/api/security/bans/${encodeURIComponent(ip)}`); toast.ok(`${ip} engeli kaldırıldı`) } catch (e) { toast.err((e as Error).message) } finally { reload() }
   }
 
   const header = (

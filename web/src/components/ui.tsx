@@ -1,6 +1,6 @@
 // shadcn/ui tarzında temel bileşenler (dış bağımlılık olmadan).
 import { createPortal } from 'react-dom'
-import { forwardRef, useEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes } from 'react'
+import { cloneElement, forwardRef, isValidElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes } from 'react'
 import { LoaderCircle, X } from 'lucide-react'
 
 export const cn = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
@@ -170,12 +170,23 @@ export function Label({ children, htmlFor, className }: { children: ReactNode; h
   return <label htmlFor={htmlFor} className={cn('text-sm font-medium leading-none select-none', className)}>{children}</label>
 }
 
+// Field tek bir Input/Select/Textarea sarıyorsa etiketi ve açıklamayı ona otomatik bağlar (ekran okuyucular için).
 export function Field({ label, hint, children, htmlFor }: { label: ReactNode; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
+  const auto = useId()
+  let id = htmlFor
+  let body = children
+  const hintId = hint ? `${auto}-hint` : undefined
+  if (!htmlFor && isValidElement(children) && (children.type === Input || children.type === Select || children.type === Textarea ||
+    children.type === 'input' || children.type === 'select' || children.type === 'textarea')) {
+    const el = children as ReactElement<{ id?: string; 'aria-describedby'?: string }>
+    id = el.props.id ?? auto
+    body = cloneElement(el, { id, 'aria-describedby': el.props['aria-describedby'] ?? hintId })
+  }
   return (
     <div className="grid gap-2">
-      <Label htmlFor={htmlFor}>{label}</Label>
-      {children}
-      {hint && <p className="text-[13px] text-muted-foreground">{hint}</p>}
+      <Label htmlFor={id}>{label}</Label>
+      {body}
+      {hint && <p id={hintId} className="text-[13px] text-muted-foreground">{hint}</p>}
     </div>
   )
 }
@@ -267,10 +278,11 @@ export function Bar({ value, color }: { value: number; color: string }) {
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { id: T; label: ReactNode }[] }) {
   return (
-    <div className="inline-flex h-9 items-center rounded-lg bg-muted p-[3px] text-muted-foreground" role="tablist">
+    <div className="inline-flex h-9 max-w-full items-center overflow-x-auto rounded-lg bg-muted p-[3px] text-muted-foreground [scrollbar-width:none]" role="tablist">
       {items.map((it) => (
         <button
           key={it.id}
+          type="button"
           role="tab"
           aria-selected={value === it.id}
           onClick={() => onChange(it.id)}
@@ -332,9 +344,34 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
               <button onClick={onClose} className="rounded-sm opacity-70 hover:opacity-100 cursor-pointer" aria-label="Kapat"><X size={16} /></button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
-            {footer && <div className="flex justify-end gap-2 px-6 pb-6">{footer}</div>}
+            {footer && <div className="flex flex-wrap justify-end gap-2 px-6 pb-6">{footer}</div>}
           </>
         )}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+// ---------- Alt sayfa (sheet) ----------
+// Telefonda alttan açılan panel, geniş ekranda ortada küçük pencere.
+export function Sheet({ open, onClose, children, label }: { open: boolean; onClose: () => void; children: ReactNode; label: string }) {
+  useEffect(() => {
+    if (!open) return
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', k)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { window.removeEventListener('keydown', k); document.body.style.overflow = prev }
+  }, [open, onClose])
+  if (!open) return null
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-6" onMouseDown={onClose}>
+      <div role="dialog" aria-modal aria-label={label} onMouseDown={(e) => e.stopPropagation()}
+        className="alt-gir relative max-h-[85dvh] w-full overflow-y-auto rounded-t-2xl border bg-popover pb-[env(safe-area-inset-bottom)] text-foreground shadow-lg sm:max-w-sm sm:rounded-2xl">
+        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-muted sm:hidden" aria-hidden />
+        <button onClick={onClose} className="absolute right-3 top-3 rounded-sm p-1 opacity-70 hover:opacity-100 cursor-pointer" aria-label="Kapat"><X size={16} /></button>
+        {children}
       </div>
     </div>,
     document.body,

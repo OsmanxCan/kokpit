@@ -1,16 +1,18 @@
 import { useState } from 'react'
-import { CheckCircle2, XCircle, Info, RefreshCw, Ban, Unlock } from 'lucide-react'
+import { CheckCircle2, XCircle, Info, RefreshCw, Ban, Unlock, Wrench } from 'lucide-react'
 import { api, type SecReport } from '../lib/api'
 import { usePoll } from '../lib/hooks'
 import { dateTime } from '../lib/format'
 import { Panel, PageHeader, Loading, Button, ConfirmButton, Tag, Empty, ErrorBox, toast } from '../components/ui'
 import { ScoreGauge } from '../components/charts'
+import { NginxDefaultFix } from './NginxDefaultFix'
 
 export function Security() {
   const [fresh, setFresh] = useState(0)
   const { data, error, reload, loading } = usePoll<SecReport>(`/api/security${fresh ? '?fresh=1&n=' + fresh : ''}`, 60000)
   const [banIP, setBanIP] = useState('')
   const [showRules, setShowRules] = useState(false)
+  const [fix, setFix] = useState('')
 
   async function ban(ip: string, b: boolean) {
     try {
@@ -62,6 +64,11 @@ export function Security() {
                     </div>
                     {!c.ok && <div className="text-xs mt-1 text-foreground/80">Çözüm: {c.fix}</div>}
                   </div>
+                  {c.action === 'nginx_default' && (
+                    <Button size="sm" variant={c.ok ? 'hayalet' : 'normal'} className="shrink-0 self-start" onClick={() => setFix(c.action!)}>
+                      {c.ok ? 'Ayrıntılar' : <><Wrench size={13} /> Düzelt</>}
+                    </Button>
+                  )}
                 </li>
               )
             })}
@@ -171,6 +178,8 @@ export function Security() {
           </div>
         </Panel>
       </div>
+
+      <NginxDefaultFix open={fix === 'nginx_default'} onClose={() => setFix('')} onDone={() => setFresh(Date.now())} />
     </div>
   )
 }

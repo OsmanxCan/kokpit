@@ -57,13 +57,30 @@ Kendi derlediğin sürümü bir sunucuya göndermek için:
 main.go                 giriş noktası ve komutlar (baslat, kullanici-ekle, guncelle, surum)
 internal/
   config/               ayarlar (ortam değişkenleri)
+  settings/             panelden değiştirilen ayarlar ve bildirim olayları (settings.json)
   store/                veri saklama (JSON dosyaları, atomik yazma)
   crypt/                şifre hash (PBKDF2-SHA256) ve TOTP 2FA
+  execx/                komut çalıştırma (shell olmadan)
   system/               CPU, RAM, disk, ağ, süreçler (/proc ve /sys'ten)
   services/             PM2, Docker, systemd yönetimi ve canlı log
   nginx/                site listesi, SSL bitiş tarihleri
-  security/             güvenlik kontrolleri, SSH log analizi, portlar, fail2ban
-  alerts/               uyarı kuralları ve Telegram
+  sitewizard/           yeni site sihirbazı (Nginx + tünel + DNS + uptime, geri almalı)
+  tunnel/               yerel Cloudflare Tünel ayarı (config.yml ingress kuralları)
+  uptime/               site ve OIDC kimlik sağlayıcısı izleme
+  deploy/               git'ten çekip derleyen, hata olursa geri alan deploy
+  files/                izin verilen klasörlerde dosya işlemleri
+  terminal/             web terminali (PTY)
+  security/             güvenlik kontrolleri, SSH log analizi, fail2ban
+  firewall/             UFW kuralları
+  ports/                dinleyen portlar ve dışarıdan erişilebilirlik
+  portscan/             port tarama tespiti ve otomatik engelleme
+  weblog/               Nginx access log analizi (web saldırıları) ve gerçek IP ayarı
+  logrules/             uygulama loglarına göre IP engelleme kuralları
+  geoip/                IP → ülke (DB-IP Lite, yerel)
+  cloudflare/           isteğe bağlı Cloudflare API entegrasyonu
+  cfips/                Cloudflare IP aralıkları
+  alerts/               uyarı kuralları ve Telegram bildirimleri
+  telegram/             Telegram bot komutları (isteğe bağlı)
   update/               GitHub Releases kontrolü ve kendini güncelleme
   server/               HTTP API, oturum, CSRF, güvenlik başlıkları
 web/                    React + Vite + Tailwind arayüzü (derlenince binary'ye gömülür)
@@ -77,16 +94,19 @@ deploy/                 install.sh, sertlestir.sh, systemd servisi, örnek ayar
 
 Sürümler [SemVer](https://semver.org/lang/tr/) kullanır: `MAJOR.MINOR.PATCH`.
 
-1. `CHANGELOG.md` dosyasına yeni bir bölüm ekle:
+1. `CHANGELOG.md`'de `## [Yayımlanmamış]` altındaki maddeleri yeni sürümün başlığı altına taşı (`## [Yayımlanmamış]` başlığı boş olarak en üstte kalsın):
    ```markdown
-   ## [0.2.0] - 2026-12-01
+   ## [Yayımlanmamış]
+
+   ## [0.5.0] - 2026-12-01
    ### Eklendi
    - ...
    ```
+   Sürüm notları sadece etiketle aynı numaralı `## [x.y.z]` bölümünden alınır; maddeler `Yayımlanmamış` altında kalırsa GitHub Release'te değişiklik notu çıkmaz.
 2. Commit at ve etiketle:
    ```bash
-   git add -A && git commit -m "0.2.0"
-   git tag v0.2.0
+   git add -A && git commit -m "0.5.0"
+   git tag v0.5.0
    git push && git push --tags
    ```
 3. GitHub Actions (`.github/workflows/release.yml`) şunları yapar:
@@ -107,3 +127,13 @@ gofmt -l .          # boş çıktı vermeli
 go vet ./... && go test ./...
 cd web && npm run build
 ```
+
+Veritabanı entegrasyon testleri için (yoksa atlanır):
+
+```bash
+export KOKPIT_TEST_MYSQL=mysql://kullanici:sifre@127.0.0.1:3306/testdb
+export KOKPIT_TEST_PG=postgres://kullanici:sifre@127.0.0.1:5432/testdb
+go test -race ./...
+```
+
+Her test paketi bu adresteki veritabanının adına kendi adını ekleyip (`testdb_workspace`, `testdb_server`…) ayrı bir veritabanı kullanır, böylece paketler paralel çalışır. Kullanıcının veritabanı oluşturma yetkisi yoksa ortak veritabanı kullanılır; o zaman `go test -p 1 ./...` ile çalıştır.

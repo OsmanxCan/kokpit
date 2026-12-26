@@ -72,7 +72,7 @@ function RealIPCard({ d, onChange }: { d: WebResp; onChange: () => void }) {
     return ri.kokpit ? (
       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <ShieldCheck size={12} className="text-success" /> Nginx ziyaretçilerin gerçek IP'sini kaydediyor (Kokpit ayarı).
-        <button className="underline underline-offset-4 cursor-pointer" onClick={remove}>Kaldır</button>
+        <button type="button" className="underline underline-offset-4 cursor-pointer" onClick={remove}>Kaldır</button>
       </p>
     ) : null
   }
@@ -83,6 +83,16 @@ function RealIPCard({ d, onChange }: { d: WebResp; onChange: () => void }) {
           <span>
             {share > 1 ? `İsteklerin %${share.toFixed(0)} kadarı 127.0.0.1'den geliyormuş gibi görünüyor. ` : ''}
             Cloudflare Tünel veya proxy arkasında saldırganın IP'si görünmez; bu yüzden analiz eksik kalır ve engelleme yapılamaz.
+            {ri.localSites?.length ? (
+              <span className="mt-1 block">
+                Etkilenen loglar:{' '}
+                {ri.localSites.map((x, i) => (
+                  <span key={x.path} title={`${x.path} · son ${nf.format(x.lines)} satır`}>
+                    {i > 0 && ', '}<span className="font-mono text-xs">{x.site || 'genel log'}</span> (%{x.share.toFixed(0)})
+                  </span>
+                ))}
+              </span>
+            ) : null}
           </span>
           <Button size="sm" variant="default" onClick={() => setOpen(true)}><Wrench size={14} /> Düzelt</Button>
         </div>
@@ -104,11 +114,11 @@ function RealIPCard({ d, onChange }: { d: WebResp; onChange: () => void }) {
 
 function IPRow({ x, names, onBan }: { x: WebIP; names: Record<string, string>; onBan: (ip: string) => void }) {
   const [open, setOpen] = useState(false)
-  const cats = Object.entries(x.cats).sort((a, b) => b[1] - a[1])
+  const cats = Object.entries(x.cats ?? {}).sort((a, b) => b[1] - a[1])
   return (
     <li className="border-t">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2.5 text-sm">
-        <button onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-left cursor-pointer">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-left cursor-pointer">
           {open ? <ChevronDown size={14} className="shrink-0 text-muted-foreground" /> : <ChevronRight size={14} className="shrink-0 text-muted-foreground" />}
           <span className="font-mono text-xs">{x.ip}</span>
           <span className="truncate text-muted-foreground">{flag(x.cc)} {countryName(x.cc)}</span>
@@ -142,10 +152,16 @@ function IPRow({ x, names, onBan }: { x: WebIP; names: Record<string, string>; o
 
 export function WebAttacks({ switcher }: { switcher: ReactNode }) {
   const [range, setRange] = useState<'24h' | '7d'>('24h')
-  const [fresh, setFresh] = useState(0)
-  const { data, error, loading, reload } = usePoll<WebResp>(`/api/web/report?range=${range}${fresh ? `&fresh=1&n=${fresh}` : ''}`, 120000)
+  const { data, error, loading, reload, setData } = usePoll<WebResp>(`/api/web/report?range=${range}`, 120000)
   const [ban, setBan] = useState<string | null>(null)
   const [limit, setLimit] = useState(20)
+  const [refreshing, setRefreshing] = useState(false)
+
+  // Yenile: logları baştan okut (fresh=1). Sonraki otomatik yenilemeler önbelleği kullanır.
+  async function refresh() {
+    setRefreshing(true)
+    try { setData(await api.get<WebResp>(`/api/web/report?range=${range}&fresh=1`)) } catch (e) { toast.err((e as Error).message) } finally { setRefreshing(false) }
+  }
 
   const header = (
     <PageHeader
@@ -155,7 +171,7 @@ export function WebAttacks({ switcher }: { switcher: ReactNode }) {
         <div className="flex flex-wrap gap-2">
           {switcher}
           <Tabs value={range} onChange={setRange} items={[{ id: '24h', label: '24 saat' }, { id: '7d', label: '7 gün' }]} />
-          <Button onClick={() => { setFresh(Date.now()); reload() }} loading={loading} aria-label="Yenile"><RefreshCw size={14} /></Button>
+          <Button onClick={refresh} loading={loading || refreshing} aria-label="Yenile"><RefreshCw size={14} /></Button>
         </div>
       }
     />
@@ -175,12 +191,12 @@ export function WebAttacks({ switcher }: { switcher: ReactNode }) {
   return (
     <div className="space-y-5">
       {header}
-      <RealIPCard d={data} onChange={() => { setFresh(Date.now()); reload() }} />
+      <RealIPCard d={data} onChange={refresh} />
 
       {confirmed.map((f) => (
         <Alert key={f.url} tone="kirmizi" title="Hassas dosya dışarıdan okunabiliyor">
           <span className="font-mono">{f.url}</span>: bu dosyayı hemen erişime kapat ve içindeki şifreleri, anahtarları değiştir.
-          Son 24 saatte {f.count} kez indirildi.
+          {range === '24h' ? 'Son 24 saatte' : 'Son 7 günde'} {nf.format(f.count)} kez indirildi.
         </Alert>
       ))}
 
@@ -189,7 +205,7 @@ export function WebAttacks({ switcher }: { switcher: ReactNode }) {
           ['Toplam istek', nf.format(r.requests)],
           ['Saldırı isteği', nf.format(r.attacks)],
           ['Saldıran IP', nf.format(r.attackIps)],
-          ['En yaygın', cats[0] ? r.catNames[cats[0][0]] : '—'],
+          ['En yaygın', cats[0] ? (r.catNames[cats[0][0]] ?? cats[0][0]) : '—'],
         ].map(([l, v]) => (
           <Card key={l}><CardContent className="py-4">
             <div className="text-sm text-muted-foreground">{l}</div>
@@ -244,11 +260,13 @@ export function WebAttacks({ switcher }: { switcher: ReactNode }) {
             <ul className="max-h-96 overflow-y-auto">
               {r.recent.map((h, i) => (
                 <li key={i} className="flex items-center gap-3 border-t px-6 py-1.5 text-xs">
-                  <span className="w-12 shrink-0 text-muted-foreground tabular-nums">{new Date(h.ts * 1000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="w-12 shrink-0 text-muted-foreground tabular-nums" title={dateTime(h.ts)}>{range === '24h'
+                    ? new Date(h.ts * 1000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+                    : new Date(h.ts * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })}</span>
                   <span className="w-32 shrink-0 truncate font-mono">{h.ip}</span>
                   <span className={cn('w-10 shrink-0 tabular-nums', h.status === 200 ? 'text-warning' : 'text-muted-foreground')}>{h.status}</span>
                   <span className="min-w-0 flex-1 truncate font-mono" title={h.path}>{h.method} {h.path}</span>
-                  <span className="hidden shrink-0 gap-1 sm:flex">{h.cats.map((c) => <Tag key={c} tone={catTone[c] ?? 'soluk'}>{r.catNames[c] ?? c}</Tag>)}</span>
+                  <span className="hidden shrink-0 gap-1 sm:flex">{(h.cats ?? []).map((c) => <Tag key={c} tone={catTone[c] ?? 'soluk'}>{r.catNames[c] ?? c}</Tag>)}</span>
                 </li>
               ))}
             </ul>

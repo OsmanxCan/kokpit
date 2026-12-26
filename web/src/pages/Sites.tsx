@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RefreshCw, Activity, Plus, Wand2 } from 'lucide-react'
+import { RefreshCw, Activity, Plus, Wand2, TriangleAlert } from 'lucide-react'
 import { SiteWizard, StepList, WorkingBox, waitJob, type Step, type WizardInfo } from '../components/SiteWizard'
 import { api, type Site } from '../lib/api'
 import { usePoll } from '../lib/hooks'
@@ -20,18 +20,19 @@ export function Sites() {
   const [out, setOut] = useState<{ ok: boolean; text: string } | null>(null)
   const wiz = usePoll<WizardInfo>('/api/sitewizard', 60000)
   const [wizOpen, setWizOpen] = useState(false)
-  const [removed, setRemoved] = useState<{ host: string; steps: Step[]; working?: boolean; offline?: boolean; error?: string } | null>(null)
+  const [removed, setRemoved] = useState<{ host: string; steps: Step[]; working?: boolean; offline?: boolean; error?: string; pending?: boolean } | null>(null)
 
-  async function removeSite(host: string) {
+  async function removeSite(host: string, pending = false) {
     try {
       const { job } = await api.del<{ job: string }>(`/api/sitewizard/${encodeURIComponent(host)}`)
-      setRemoved({ host, steps: [], working: true })
+      setRemoved({ host, steps: [], working: true, pending })
       const j = await waitJob(job, (offline) => setRemoved((r) => r && { ...r, offline }))
-      setRemoved({ host, steps: j.steps, error: j.error })
+      setRemoved({ host, steps: j.steps, error: j.error, pending })
       reload(); wiz.reload()
     } catch (e) {
       setRemoved(null)
       toast.err((e as Error).message)
+      reload(); wiz.reload() // iş yarıda kalmış olabilir; listeyi güncel göster
     }
   }
 
@@ -59,6 +60,7 @@ export function Sites() {
   if (!data) return <Loading />
 
   const servers = data.filter((s) => !s.redirect || (s.proxyPass ?? []).length || s.root)
+  const pending = (wiz.data?.sites ?? []).filter((w) => w.pending)
 
   return (
     <div className="space-y-5">
@@ -67,7 +69,7 @@ export function Sites() {
         desc="Nginx'teki domainler, yönlendikleri yer ve SSL sertifikaları. Kontrol et butonu siteye internetten bağlanıp yanıt süresini ve dışarıya sunulan sertifikayı ölçer."
         action={
           <div className="flex flex-wrap gap-2">
-            <Button onClick={reload} loading={loading}><RefreshCw size={14} /></Button>
+            <Button onClick={reload} loading={loading} aria-label="Yenile"><RefreshCw size={14} /></Button>
             <Button variant="default" onClick={() => setWizOpen(true)}><Plus size={14} /> Yeni site</Button>
             <Button onClick={() => nginx('test')}>Ayarları test et</Button>
             <ConfirmButton onConfirm={() => nginx('reload')} variant="birincil" confirmText="Yeniden yükle?">Nginx'i yeniden yükle</ConfirmButton>
@@ -77,6 +79,28 @@ export function Sites() {
       {out && (
         <pre className={`font-mono text-xs whitespace-pre-wrap rounded-md border px-3 py-2 ${out.ok ? 'border-success/40 text-success bg-success/5' : 'border-destructive/40 text-destructive bg-destructive/10'}`}>{out.text}</pre>
       )}
+      {pending.length > 0 && (
+        <Panel pad={false} title="Yarım kalmış siteler" description="Oluşturma sırasında panel kapandı veya yeniden başladı. Temizle, o ana kadar yapılan değişiklikleri (Nginx dosyası, tünel kuralı, DNS kaydı, sertifika, izleyici) geri alır; uygulamanın dosyalarına dokunmaz.">
+          <ul>
+            {pending.map((w) => (
+              <li key={w.host} className="px-4 py-3 border-b border-border/60 last:border-0 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="min-w-0 flex-1 basis-56">
+                  <div className="font-medium flex flex-wrap items-center gap-2 break-all">
+                    {w.running ? <Tag tone="mavi">oluşturuluyor</Tag> : <><TriangleAlert size={14} className="text-warning shrink-0" /><Tag tone="amber">yarım kalmış</Tag></>}
+                    {w.host}
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
+                    {w.kind === 'proxy' ? `uygulama: 127.0.0.1:${w.port}` : w.kind === 'php' ? `PHP ${w.phpVersion ?? ''}: ${w.root}` : `statik: ${w.root}`} · başlangıç: {dateTime(w.createdAt)}
+                  </div>
+                </div>
+                {!w.running && (
+                  <ConfirmButton variant="hayalet" onConfirm={() => removeSite(w.host, true)} confirmText="Temizlensin mi?">Temizle</ConfirmButton>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       <Panel pad={false}>
         {servers.length === 0 ? <Empty>/etc/nginx/sites-enabled içinde site bulunamadı.</Empty> : (
           <ul>
@@ -84,7 +108,8 @@ export function Sites() {
               const names = s.names ?? []
               const host = names.find((n) => n.includes('.')) ?? ''
               const p = host ? probes[host] : undefined
-              const byWizard = (wiz.data?.sites ?? []).some((w) => w.host === host)
+              const ws = (wiz.data?.sites ?? []).find((w) => w.host === host)
+              const byWizard = !!ws && !ws.pending
               return (
                 <li key={s.file + i} className="px-4 py-3.5 border-b border-border/60 last:border-0 flex flex-wrap gap-x-6 gap-y-2 items-start">
                   <div className="min-w-0 flex-1 basis-72">
@@ -125,9 +150,9 @@ export function Sites() {
           </ul>
         )}
       </Panel>
-      <SiteWizard open={wizOpen} info={wiz.data ?? null} onClose={() => setWizOpen(false)} onDone={() => { reload(); wiz.reload() }} />
+      <SiteWizard open={wizOpen} info={wiz.data ?? null} error={wiz.error} onClose={() => setWizOpen(false)} onDone={() => { reload(); wiz.reload() }} />
       <Dialog open={!!removed} onClose={() => !removed?.working && setRemoved(null)}
-        title={removed?.working ? `${removed.host} kaldırılıyor` : removed?.error ? `${removed?.host} kaldırılırken sorun çıktı` : `${removed?.host ?? ''} kaldırıldı`}
+        title={removed?.working ? `${removed.host} ${removed.pending ? 'temizleniyor' : 'kaldırılıyor'}` : removed?.error ? `${removed?.host} kaldırılırken sorun çıktı` : `${removed?.host ?? ''} ${removed?.pending ? 'temizlendi' : 'kaldırıldı'}`}
         description={removed?.working ? 'Bu pencereyi kapatma.' : removed?.error || 'Uygulamanın dosyalarına dokunulmadı; sadece yayın ayarları kaldırıldı.'}
         footer={<Button variant="default" disabled={removed?.working} onClick={() => setRemoved(null)}>Kapat</Button>}>
         {removed && (removed.working ? <WorkingBox offline={!!removed.offline} tunnel /> : <StepList steps={removed.steps} />)}

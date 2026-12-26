@@ -115,3 +115,121 @@ func TestRealIPConfig(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestReportOrdering(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	// access.log (yeni) ve access.log.1 (eski): dosyalar yeniden eskiye okunur
+	var cur, old strings.Builder
+	for i := 0; i < 300; i++ {
+		fmt.Fprintln(&cur, ln("45.148.10.5", now.Add(-time.Duration(300-i)*time.Second), fmt.Sprintf("GET /.env?yeni=%d HTTP/1.1", i), 404, 1, "x"))
+		fmt.Fprintln(&old, ln("45.148.10.5", now.Add(-10*time.Hour+time.Duration(i)*time.Second), fmt.Sprintf("GET /.env?eski=%d HTTP/1.1", i), 404, 1, "x"))
+	}
+	os.WriteFile(filepath.Join(dir, "access.log"), []byte(cur.String()), 0o644)
+	os.WriteFile(filepath.Join(dir, "access.log.1"), []byte(old.String()), 0o644)
+	an := NewAnalyzer()
+	an.files = func(time.Time) []logFile {
+		return []logFile{{filepath.Join(dir, "access.log"), ""}, {filepath.Join(dir, "access.log.1"), ""}}
+	}
+	an.verify = func(f Finding, _ []string) Finding { return f }
+	r := an.Report("24h", true)
+	ip := r.TopIPs[0]
+	if ip.First > ip.Last || now.Unix()-ip.First < 9*3600 || now.Unix()-ip.Last > 60 {
+		t.Errorf("ilk/son görülme: first %d last %d (şimdi %d)", ip.First, ip.Last, now.Unix())
+	}
+	if len(r.Recent) == 0 || !strings.Contains(r.Recent[0].Path, "yeni=299") {
+		t.Errorf("son saldırılar en yenileri göstermiyor: %+v", r.Recent[0])
+	}
+}
+
+func TestVerifySkipsAbsolutePath(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.Write([]byte("DB_PASSWORD=x\n"))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	f := verifyFinding(Finding{Path: "http://" + host + "/.env"}, []string{"app.example.invalid"})
+	if f.Confirmed || hit {
+		t.Errorf("mutlak adresli yol doğrulandı: %+v", f)
+	}
+}
+
+func TestSensitivePaths(t *testing.T) {
+	secret := []string{
+		"/.env", "/.env.local", "/.env.production", "/.env.bak", "/.env~", "/api/.env", "/laravel/.env.example",
+		"/.git", "/.git/", "/.git/config", "/.git/HEAD", "/.git/index", "/app/.git/config", "/.git-credentials",
+		"/.svn/entries", "/.svn/wc.db", "/.hg/hgrc", "/.bzr/branch/branch.conf",
+		"/.aws/credentials", "/.aws/config", "/.ssh/id_rsa", "/id_rsa", "/home/id_ed25519", "/.docker/config.json",
+		"/.DS_Store", "/assets/.DS_Store", "/.htpasswd", "/.htaccess", "/.npmrc", "/.bash_history",
+		"/wp-config.php.bak", "/wp-config.php~", "/wp-config.php.save", "/wp-config.bak", "/blog/wp-config.php.old",
+		"/config.php.bak", "/includes/configuration.php~", "/index.php.swp",
+		"/phpinfo.php", "/info.php", "/server-status", "/server-status?auto",
+		"/backup.zip", "/backup.tar.gz", "/backup.sql", "/dump.sql", "/database.sql", "/db.sql.gz", "/site.tar.gz",
+		"/www.zip", "/public_html.rar", "/example.com.zip", "/2024-01-15.tar.gz", "/backup-2024.zip", "/data/users.sql",
+		"/db.sqlite", "/old.bak", "/server.key", "/config.json", "/config.yml", "/config.yaml", "/appsettings.json",
+		"/docker-compose.yml", "/web.config", "/secrets.json", "/credentials.json", "/.vscode/sftp.json",
+		"/terraform.tfstate", "/%2e%65nv", "/.well-known/../.env", "/.well-known/acme-challenge/x.bak",
+		"http://203.0.113.10/.env",
+	}
+	benign := []string{
+		"/", "/index.html", "/.github/", "/.github/workflows/ci.yml", "/.github/FUNDING.yml",
+		"/.well-known/", "/.well-known/acme-challenge/abc123", "/.well-known/security.txt", "/.well-known/assetlinks.json",
+		"/.well-known/apple-app-site-association", "/apple-app-site-association", "/robots.txt", "/favicon.ico",
+		"/favicon-32x32.png", "/sitemap.xml", "/sitemap_index.xml", "/ads.txt", "/manifest.json",
+		"/credentials", "/account/credentials", "/settings/credentials/new", "/docs/environment", "/.environment",
+		"/blog/git-tutorial", "/github", "/static/js/config.json", "/assets/config.yml", "/downloads/app-installer.zip",
+		"/files/brochure.zip", "/static/app.js.gz", "/wp-config.php", "/api/info", "/cvs", "/backup", "/env",
+		"/images/backup-icon.png", "/info", "/api/v1/database/status",
+	}
+	for _, p := range secret {
+		e := Entry{Method: "GET", Path: p}
+		if !contains(Classify(e), "sensitive") {
+			t.Errorf("hassas sayılmadı: %s", p)
+		}
+	}
+	for _, p := range benign {
+		e := Entry{Method: "GET", Path: p}
+		if contains(Classify(e), "sensitive") {
+			t.Errorf("zararsız yol hassas sayıldı: %s", p)
+		}
+	}
+}
+
+func TestLocalShares(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	write := func(name string, local, remote int, age time.Duration) string {
+		var b strings.Builder
+		for i := 0; i < local; i++ {
+			fmt.Fprintln(&b, ln("127.0.0.1", now, "GET / HTTP/1.1", 200, 1, "x"))
+		}
+		for i := 0; i < remote; i++ {
+			fmt.Fprintln(&b, ln("198.51.100.23", now, "GET / HTTP/1.1", 200, 1, "x"))
+		}
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(b.String()), 0o644)
+		os.Chtimes(p, now.Add(-age), now.Add(-age))
+		return p
+	}
+	general := write("access.log", 0, 100, time.Minute)         // genel log temiz
+	tunnel := write("tunnel.access.log", 90, 10, 2*time.Minute) // tünel arkasındaki site
+	direct := write("direct.access.log", 1, 99, 3*time.Minute)  // doğrudan gelen site
+	small := write("small.access.log", 5, 0, 4*time.Minute)     // az satır: oran güvenilmez
+	old := write("old.access.log", 100, 0, 48*time.Hour)        // örneklemeye girmeyecek kadar eski
+	bases := map[string]string{general: "", tunnel: "app.example.com", direct: "www.example.com", small: "s.example.com",
+		old: "eski.example.com", filepath.Join(dir, "yok.log"): "yok.example.com"}
+	share, sites := localShares(bases, 4, 1000)
+	if len(sites) != 1 || sites[0].Site != "app.example.com" || sites[0].Share != 90 || sites[0].Lines != 100 {
+		t.Fatalf("etkilenen siteler: %+v", sites)
+	}
+	// 4 log örneklendi: 0+90+1+5 yerel / 100+100+100+5 satır
+	if want := float64(96) / 305 * 100; share < want-0.01 || share > want+0.01 {
+		t.Errorf("genel oran %v, beklenen %v", share, want)
+	}
+	// sınır kaldırılınca eski log da sayılır
+	if _, sites := localShares(bases, 10, 1000); len(sites) != 2 || sites[0].Site != "eski.example.com" {
+		t.Errorf("tüm loglar: %+v", sites)
+	}
+}

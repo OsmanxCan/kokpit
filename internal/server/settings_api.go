@@ -63,14 +63,15 @@ type settingsPatch struct {
 		Prefix     *bool   `json:"prefix"`
 		Commands   *bool   `json:"commands"`
 	} `json:"telegram"`
-	Thresholds    *settings.Thresholds      `json:"thresholds"`
-	Events        map[string]settings.Event `json:"events"`
-	WatchServices *[]string                 `json:"watchServices"`
-	SessionIPBind *bool                     `json:"sessionIpBind"`
-	UpdateCheck   *bool                     `json:"updateCheck"`
-	FileRoots     *[]files.Root             `json:"fileRoots"`
-	TerminalOff   *bool                     `json:"terminalOff"`
-	PortScan      *settings.PortScan        `json:"portScan"`
+	Thresholds     *settings.Thresholds      `json:"thresholds"`
+	Events         map[string]settings.Event `json:"events"`
+	WatchServices  *[]string                 `json:"watchServices"`
+	SessionIPBind  *bool                     `json:"sessionIpBind"`
+	UpdateCheck    *bool                     `json:"updateCheck"`
+	FileRoots      *[]files.Root             `json:"fileRoots"`
+	TerminalOff    *bool                     `json:"terminalOff"`
+	PortScan       *settings.PortScan        `json:"portScan"`
+	DBAllowedHosts *[]string                 `json:"dbAllowedHosts"`
 }
 
 func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +123,14 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "Bekleme süresi 0 ile 10080 dakika (1 hafta) arasında olmalı")
 			return
 		}
+	}
+	if p.DBAllowedHosts != nil {
+		clean, err := cleanDBHosts(*p.DBAllowedHosts)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		*p.DBAllowedHosts = clean
 	}
 	if p.WatchServices != nil {
 		for _, n := range *p.WatchServices {
@@ -228,6 +237,10 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		if p.WatchServices != nil {
 			c.WatchServices = *p.WatchServices
 			changed = append(changed, "izlenen servisler")
+		}
+		if p.DBAllowedHosts != nil {
+			c.DBAllowedHosts = *p.DBAllowedHosts
+			changed = append(changed, "veritabanı izinli adresleri")
 		}
 		if p.SessionIPBind != nil {
 			c.SessionIPBind = *p.SessionIPBind
@@ -387,19 +400,6 @@ type pendingSecret struct {
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{3,32}$`)
 
-func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
-	type row struct {
-		Username  string `json:"username"`
-		CreatedAt int64  `json:"createdAt"`
-		UpdatedAt int64  `json:"updatedAt"`
-	}
-	out := []row{}
-	for _, u := range s.st.Users() {
-		out = append(out, row{u.Username, u.CreatedAt, u.UpdatedAt})
-	}
-	writeJSON(w, map[string]any{"users": out, "me": sess(r).Username})
-}
-
 // checkCurrent hassas işlemlerden önce oturumdaki kullanıcının şifresini doğrular.
 func (s *Server) checkCurrent(w http.ResponseWriter, r *http.Request, pw string) bool {
 	ip := clientIP(r)
@@ -425,8 +425,8 @@ func (s *Server) handleNew2FA(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if !usernameRe.MatchString(req.Username) {
-		writeErr(w, 400, "Kullanıcı adı 3–32 karakter olmalı; harf, rakam, nokta, tire ve alt çizgi kullanılabilir")
+	if msg := s.newUsernameError(req.Username); msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	secret := crypt.NewTOTPSecret()
@@ -440,91 +440,6 @@ func (s *Server) handleNew2FA(w http.ResponseWriter, r *http.Request) {
 	pending2FA.m[key] = pendingSecret{secret, time.Now().Add(15 * time.Minute)}
 	pending2FA.Unlock()
 	writeJSON(w, map[string]any{"secret": secret, "url": crypt.TOTPURL("Kokpit", req.Username, secret)})
-}
-
-// handleUserSave yeni kullanıcı ekler veya bir kullanıcının 2FA'sını (ve isteğe bağlı şifresini) yeniler.
-func (s *Server) handleUserSave(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Username        string `json:"username"`
-		Password        string `json:"password"`
-		Code            string `json:"code"`
-		CurrentPassword string `json:"currentPassword"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if !s.checkCurrent(w, r, req.CurrentPassword) {
-		return
-	}
-	si := sess(r)
-	key := si.TokenH + ":" + req.Username
-	pending2FA.Lock()
-	p, ok := pending2FA.m[key]
-	pending2FA.Unlock()
-	if !ok || time.Now().After(p.exp) {
-		writeErr(w, 400, "2FA kurulumu bulunamadı veya süresi doldu; QR kodu yeniden oluştur")
-		return
-	}
-	if _, err := crypt.ValidateTOTP(p.secret, req.Code); err != nil {
-		writeErr(w, 400, "Doğrulama kodu hatalı. Telefonundaki saatin doğru olduğundan emin ol.")
-		return
-	}
-	existing, exists := s.st.User(req.Username)
-	hash := existing.PassHash
-	if req.Password != "" || !exists {
-		if len(req.Password) < 12 {
-			writeErr(w, 400, "Şifre en az 12 karakter olmalı")
-			return
-		}
-		h, err := crypt.HashPassword(req.Password)
-		if err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		hash = h
-	}
-	if err := s.st.UpsertUser(store.User{Username: req.Username, PassHash: hash, TOTPSecret: p.secret}); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	pending2FA.Lock()
-	delete(pending2FA.m, key)
-	pending2FA.Unlock()
-	action := map[bool]string{true: "kullanici 2fa yenilendi", false: "kullanici eklendi"}[exists]
-	s.st.Audit(si.Username, clientIP(r), action, req.Username, true, "")
-	if req.Username == si.Username { // kendi hesabıysa eski oturumlar düştü; bu tarayıcıda devam etsin
-		s.issueSession(w, r, si.Username)
-	}
-	writeJSON(w, map[string]any{"ok": true})
-}
-
-func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		CurrentPassword string `json:"currentPassword"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	name := r.PathValue("name")
-	si := sess(r)
-	if name == si.Username {
-		writeErr(w, 400, "Kendi hesabını silemezsin")
-		return
-	}
-	if !s.checkCurrent(w, r, req.CurrentPassword) {
-		return
-	}
-	if _, ok := s.st.User(name); !ok {
-		writeErr(w, 404, "Kullanıcı bulunamadı")
-		return
-	}
-	err := s.st.DeleteUser(name)
-	s.st.Audit(si.Username, clientIP(r), "kullanici silindi", name, err == nil, errStr(err))
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {

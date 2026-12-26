@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OsmanxCan/kokpit/internal/execx"
+	"github.com/OsmanxCan/kokpit/internal/nginx"
 )
 
 type Check struct {
@@ -26,6 +27,7 @@ type Check struct {
 	Detail string `json:"detail"`
 	Fix    string `json:"fix"`
 	Weight int    `json:"weight"`
+	Action string `json:"action,omitempty"` // panelde tek tıkla düzeltme varsa kimliği (örn. nginx_default)
 }
 
 type Port struct {
@@ -157,6 +159,9 @@ func (a *Analyzer) build() *Report {
 	_, uaErr := os.Stat("/etc/apt/apt.conf.d/20auto-upgrades")
 	add(Check{ID: "auto_updates", Title: "Otomatik güvenlik güncellemeleri", OK: uaErr == nil, Level: "info", Weight: 4,
 		Detail: map[bool]string{true: "açık", false: "kapalı"}[uaErr == nil], Fix: "dpkg-reconfigure -plow unattended-upgrades"})
+	if c, ok := nginxDefaultCheck(nginx.DefaultCheck()); ok {
+		add(c)
+	}
 	if a.RootPM2 != nil {
 		rp := a.RootPM2()
 		add(Check{ID: "pm2_root", Title: "Root olarak çalışan PM2 uygulamaları", OK: len(rp) == 0, Level: "warning", Weight: 7,
@@ -174,6 +179,31 @@ func (a *Analyzer) build() *Report {
 		r.Score = got * 100 / total
 	}
 	return r
+}
+
+// nginxDefaultCheck sunucuda tanımlı olmayan bir alan adıyla (veya IP ile) gelen isteklerin
+// gerçek bir siteyi gösterip göstermediğini kontrol eder. Nginx yoksa kontrol eklenmez.
+func nginxDefaultCheck(st nginx.DefaultStatus) (Check, bool) {
+	if !st.Nginx || len(st.Sites) == 0 {
+		return Check{}, false
+	}
+	c := Check{ID: "nginx_default", Title: "Tanımsız alan adıyla gelen istekler", Level: "warning", Weight: 8, Action: "nginx_default",
+		Fix: "Düzelt ile Kokpit'in varsayılan sitesini kur: 80'de bağlantı yanıtsız kapatılır (444), 443'te TLS el sıkışması " +
+			"sertifika gösterilmeden reddedilir. Böylece başka bir alan adı veya IP adresiyle gelen biri sitelerinden birini göremez."}
+	if len(st.Exposed) == 0 {
+		c.OK = true
+		c.Detail = "80 ve 443'te reddediliyor"
+		if st.Installed {
+			c.Detail += " (Kokpit varsayılan sitesi)"
+		}
+		return c, true
+	}
+	var parts []string
+	for _, d := range st.Exposed {
+		parts = append(parts, d.Describe())
+	}
+	c.Detail = "başka bir siteye gidiyor: " + strings.Join(parts, "; ")
+	return c, true
 }
 
 func expectedPublic(p Port) bool {

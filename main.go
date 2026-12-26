@@ -28,12 +28,14 @@ import (
 	"github.com/OsmanxCan/kokpit/internal/cloudflare"
 	"github.com/OsmanxCan/kokpit/internal/config"
 	"github.com/OsmanxCan/kokpit/internal/crypt"
+	"github.com/OsmanxCan/kokpit/internal/dbapp"
 	"github.com/OsmanxCan/kokpit/internal/deploy"
 	"github.com/OsmanxCan/kokpit/internal/firewall"
 	"github.com/OsmanxCan/kokpit/internal/geoip"
 	"github.com/OsmanxCan/kokpit/internal/logrules"
 	"github.com/OsmanxCan/kokpit/internal/ports"
 	"github.com/OsmanxCan/kokpit/internal/portscan"
+	"github.com/OsmanxCan/kokpit/internal/roles"
 	"github.com/OsmanxCan/kokpit/internal/security"
 	"github.com/OsmanxCan/kokpit/internal/server"
 	"github.com/OsmanxCan/kokpit/internal/services"
@@ -41,10 +43,14 @@ import (
 	"github.com/OsmanxCan/kokpit/internal/sitewizard"
 	"github.com/OsmanxCan/kokpit/internal/store"
 	"github.com/OsmanxCan/kokpit/internal/system"
+	"github.com/OsmanxCan/kokpit/internal/tasks"
 	"github.com/OsmanxCan/kokpit/internal/telegram"
 	"github.com/OsmanxCan/kokpit/internal/update"
 	"github.com/OsmanxCan/kokpit/internal/uptime"
+	"github.com/OsmanxCan/kokpit/internal/userref"
 	"github.com/OsmanxCan/kokpit/internal/weblog"
+	"github.com/OsmanxCan/kokpit/internal/webpush"
+	"github.com/OsmanxCan/kokpit/internal/workspace"
 	"github.com/OsmanxCan/kokpit/web"
 )
 
@@ -322,13 +328,53 @@ func serve(cfg *config.Config) {
 
 	srv := server.New(cfg, st, set, sys, svc, sec, al, upd, web.Dist(), up, geo, dep, bot, ps, pw)
 	srv.Web, srv.CF, srv.Rules, srv.BanAny = wl, cf, lr, banAny
+	dbApp, err := dbapp.New(cfg.DataDir)
+	if err != nil {
+		log.Fatalf("veritabanı uygulaması verisi okunamadı: %v", err)
+	}
+	defer dbApp.Close()
+	srv.DB = dbApp
+	rl, err := roles.Open(cfg.DataDir)
+	if err != nil {
+		log.Fatalf("roller okunamadı: %v", err)
+	}
+	srv.Roles = rl
+	// çalışma alanı veritabanı: Database uygulamasının bağlantı ve havuzlarını kullanır
+	srv.WS = workspace.New(dbApp.St, dbApp.Pools, set)
+	// çalışma alanı veritabanı kullanıcıları değişmez kimlikle tutar; kimlik taşıması
+	// (migration 6) kullanıcı adı → kimlik eşlemesini buradan alır (StartAutoMigrate'ten önce)
+	srv.WS.SetUserDirectory(st.UserIDs)
+	// Telefon bildirimleri (Web Push): VAPID anahtarı veri klasöründe üretilir, dış servis yok
+	if pushSvc, err := webpush.Open(cfg.DataDir); err != nil {
+		log.Printf("telefon bildirimleri kapalı: %v", err)
+	} else {
+		srv.Push = pushSvc
+		srv.WS.OnNotify = srv.PushNotify
+		al.Push = srv.PushAlert
+	}
+	srv.WS.StartAutoMigrate()
+	srv.WorkspaceReady = func() bool { _, ready := srv.WS.Info(); return ready }
+	// Görevler: 15 dakikada bir "süresi yaklaşıyor" bildirimleri (çalışma alanı hazır değilse bekler)
+	go tasks.New(srv.WS, nil, nil).RunDueJob(context.Background())
+	// Silinen kullanıcıların kalan paylaşım/üyelik/atama kayıtlarını bir kez temizle
+	go srv.SweepDeletedUsers(context.Background())
 	srv.Wizard = sitewizard.New(cfg.DataDir, sitewizard.Deps{
 		CFEnabled: cf.Enabled, EnsureCNAME: cf.EnsureCNAME, DeleteRecord: cf.DeleteRecord,
+		FindRecords: cf.FindRecords, EnsureA: cf.EnsureA, SetProxied: cf.SetProxied,
 		AddMonitor: func(name, url string) (string, error) {
 			m, err := up.Add(uptime.Monitor{Name: name, URL: url, Enabled: true})
 			return m.ID, err
 		},
 		DelMonitor: up.Delete,
+		FindMonitor: func(url string) (string, bool) {
+			for _, m := range up.List() {
+				if m.URL == url {
+					return m.ID, true
+				}
+			}
+			return "", false
+		},
+		Firewall: firewall.Get,
 	})
 	bot.CF = cf
 	hs := &http.Server{
@@ -337,6 +383,10 @@ func serve(cfg *config.Config) {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	// Dosyalarım: işlenmemiş dosya taraması, 30 günlük çöp ve süresi dolmuş yükleme temizliği
+	// (servis Handler() içinde rotalarla oluşturulur)
+	srv.Files.StartJobs()
+	go srv.Chat.RunJobs(context.Background()) // Sohbet: dosyası gelmeyen boş mesajların temizliği
 	go func() {
 		log.Printf("Kokpit %s → http://%s", Version, cfg.Addr)
 		if !strings.HasPrefix(cfg.Addr, "127.0.0.1:") && !strings.HasPrefix(cfg.Addr, "localhost:") {
@@ -395,8 +445,11 @@ func userAdd(cfg *config.Config) {
 	tty := terminal()
 	in := bufio.NewReader(tty)
 	username := prompt(in, "Kullanıcı adı: ")
-	if len(username) < 3 || strings.ContainsAny(username, " \t") {
-		log.Fatal("kullanıcı adı en az 3 karakter olmalı ve boşluk içermemeli")
+	if _, exists := st.User(username); !exists && !userNameRe.MatchString(username) { // eski adlar sıfırlanabilsin
+		log.Fatal("kullanıcı adı 3–32 karakter olmalı; harf, rakam, nokta, tire ve alt çizgi kullanılabilir")
+	}
+	if _, exists := st.User(username); !exists && userref.ReservedUsername(username) {
+		log.Fatal("kullanıcı adı \"u_\" ile başlayamaz (kullanıcı kimlikleri için ayrılmış)")
 	}
 	pw := readPassword(in, tty, "Şifre (en az 12 karakter): ")
 	if len(pw) < 12 {
@@ -433,16 +486,24 @@ func userAdd(cfg *config.Config) {
 			if err != nil {
 				log.Fatal(err)
 			}
-			if err := st.UpsertUser(store.User{Username: username, PassHash: hash, TOTPSecret: secret}); err != nil {
+			// Komut satırı (root) kurtarma aracıdır: kullanıcı her zaman aktif Yönetici olur;
+			// varsa profil bilgileri korunur, bekleyen davet geçersiz olur.
+			u, _ := st.User(username)
+			u.Username, u.PassHash, u.TOTPSecret = username, hash, secret
+			u.Role, u.Status = store.RoleAdmin, store.StatusActive
+			u.InviteHash, u.InviteExpires, u.InviteTOTP, u.InviteTOTPExp = "", 0, "", 0
+			if err := st.UpsertUser(u); err != nil {
 				log.Fatal(err)
 			}
-			fmt.Println("✓ Kullanıcı kaydedildi:", username, "(bu kullanıcının eski oturumları kapatıldı)")
+			fmt.Println("✓ Kullanıcı kaydedildi:", username, "(Yönetici; bu kullanıcının eski oturumları kapatıldı)")
 			return
 		}
 		fmt.Println("✗ Kod hatalı, tekrar dene.")
 	}
 	log.Fatal("2FA doğrulanamadı, kullanıcı kaydedilmedi")
 }
+
+var userNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{3,32}$`)
 
 func selfUpdate(cfg *config.Config) {
 	if cfg.Repo == "" {

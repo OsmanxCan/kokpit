@@ -2,6 +2,9 @@ package crypt
 
 import (
 	"encoding/base32"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,5 +28,31 @@ func TestPassword(t *testing.T) {
 	}
 	if !CheckPassword(h, "cok-gizli-sifre-123") || CheckPassword(h, "yanlis") {
 		t.Fatal("şifre doğrulama hatalı")
+	}
+}
+
+func TestBox(t *testing.T) {
+	d := t.TempDir()
+	b, err := OpenBox(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.Seal("github_pat_gizli")
+	if err != nil || strings.Contains(s, "github_pat_gizli") {
+		t.Fatalf("%q %v", s, err)
+	}
+	b2, err := OpenBox(d) // aynı anahtar diskten okunur
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := b2.Open(s); err != nil || p != "github_pat_gizli" {
+		t.Fatalf("%q %v", p, err)
+	}
+	if fi, _ := os.Stat(filepath.Join(d, "secret.key")); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("anahtar izni %v", fi.Mode())
+	}
+	other, _ := OpenBox(t.TempDir())
+	if _, err := other.Open(s); err == nil {
+		t.Fatal("başka anahtarla çözüldü")
 	}
 }

@@ -34,13 +34,29 @@ func (s *Server) handleDeployList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"projects": out, "pm2": pm2, "runs": s.dep.Runs("", 15)})
 }
 
+// deploySaveReq proje alanlarına ek olarak yazılabilir (geri okunamayan) erişim token'ı.
+type deploySaveReq struct {
+	deploy.Project
+	Token      *string `json:"token"`      // boş/eksik: mevcut token korunur
+	ClearToken bool    `json:"clearToken"` // kayıtlı token'ı sil
+}
+
+// deploySaveResp kaydedilen proje; klasör klonlanacaksa başlatılan klonlama işi.
+type deploySaveResp struct {
+	deploy.Project
+	CloneRun   *deploy.Run `json:"cloneRun,omitempty"`
+	CloneError string      `json:"cloneError,omitempty"`
+}
+
 func (s *Server) handleDeploySave(w http.ResponseWriter, r *http.Request) {
-	var p deploy.Project
-	if !readJSON(w, r, &p) {
+	var req deploySaveReq
+	if !readJSON(w, r, &req) {
 		return
 	}
+	p := req.Project
 	p.ID = r.PathValue("id") // POST'ta boş → yeni proje
-	p, err := s.dep.Save(p)
+	tokenChanged := req.ClearToken || (req.Token != nil && strings.TrimSpace(*req.Token) != "")
+	p, err := s.dep.SaveWith(p, deploy.SaveOptions{Token: req.Token, ClearToken: req.ClearToken})
 	si := sess(r)
 	act := "deploy projesi ekle"
 	if r.PathValue("id") != "" {
@@ -50,12 +66,29 @@ func (s *Server) handleDeploySave(w http.ResponseWriter, r *http.Request) {
 	for _, st := range p.Steps {
 		cmds = append(cmds, st.Cmd)
 	}
-	s.st.Audit(si.Username, clientIP(r), act, p.Name+" ("+p.Dir+"): "+strings.Join(cmds, " && "), err == nil, errStr(err))
+	detail := p.Name + " (" + p.Dir + "): " + strings.Join(cmds, " && ")
+	if p.RepoURL != "" {
+		detail += " · depo: " + p.RepoURL
+	}
+	if tokenChanged {
+		detail += map[bool]string{true: " · erişim token'ı silindi", false: " · erişim token'ı değişti"}[req.ClearToken]
+	}
+	s.st.Audit(si.Username, clientIP(r), act, detail, err == nil, errStr(err))
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, p)
+	resp := deploySaveResp{Project: p}
+	if deploy.NeedsClone(p) {
+		run, cerr := s.dep.Start(p.ID, deploy.Options{Clone: true, Trigger: "panel", User: si.Username})
+		s.st.Audit(si.Username, clientIP(r), "deploy depoyu klonla", p.Name+": "+p.RepoURL+" → "+p.Dir, cerr == nil, errStr(cerr))
+		if cerr != nil {
+			resp.CloneError = cerr.Error()
+		} else {
+			resp.CloneRun = &run
+		}
+	}
+	writeJSON(w, resp)
 }
 
 func (s *Server) handleDeployDelete(w http.ResponseWriter, r *http.Request) {

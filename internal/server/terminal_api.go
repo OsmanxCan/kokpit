@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/OsmanxCan/kokpit/internal/terminal"
+	"github.com/OsmanxCan/kokpit/internal/wsock"
 )
 
 const (
@@ -38,7 +39,7 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 429, fmt.Sprintf("Aynı anda en fazla %d terminal açılabilir", termMaxCount))
 		return
 	}
-	conn, err := terminal.Upgrade(w, r)
+	conn, err := wsock.Upgrade(w, r)
 	if err != nil {
 		return
 	}
