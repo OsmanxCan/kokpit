@@ -22,6 +22,7 @@ import (
 	"github.com/OsmanxCan/kokpit/internal/config"
 	"github.com/OsmanxCan/kokpit/internal/dbapp"
 	"github.com/OsmanxCan/kokpit/internal/deploy"
+	"github.com/OsmanxCan/kokpit/internal/fener"
 	"github.com/OsmanxCan/kokpit/internal/geoip"
 	"github.com/OsmanxCan/kokpit/internal/logrules"
 	"github.com/OsmanxCan/kokpit/internal/myfiles"
@@ -80,6 +81,9 @@ type Server struct {
 	Chat *chat.Service
 	// Push telefon bildirimleri (nil olabilir; push_api.go).
 	Push *webpush.Service
+	// Fener Dosya Feneri taraması (fener_api.go); FenerEnv dış komutlar (testte değiştirilir).
+	Fener    *fener.Manager
+	FenerEnv fener.Env
 }
 
 func New(cfg *config.Config, st *store.Store, set *settings.Store, sys *system.Collector, svc *services.Manager,
@@ -250,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/deploy/runs/{rid}/cancel", adm(s.handleDeployCancel))
 
 	mux.HandleFunc("GET /api/alerts", adm(s.handleAlerts))
+	s.fenerRoutes(mux, adm)
 	mux.HandleFunc("POST /api/alerts/test", adm(s.handleAlertTest))
 	mux.HandleFunc("GET /api/audit", adm(s.handleAudit))
 

@@ -76,14 +76,14 @@ async function imageHue(url: string): Promise<{ hue: number; chroma: number } | 
 }
 
 // Uygulama ve widget kimlikleri (sunucu da aynı biçimi doğrular: [a-z0-9-])
-export type AppKey = 'server' | 'chat' | 'files' | 'code' | 'notes' | 'tasks' | 'gallery' | 'media' | 'database' | 'contacts' | 'settings'
+export type AppKey = 'server' | 'fener' | 'chat' | 'files' | 'code' | 'notes' | 'tasks' | 'gallery' | 'media' | 'database' | 'contacts' | 'settings'
 export type WidgetKey = 'alerts' | 'server' | 'tasks' | 'chat' | 'files' | 'storage'
 
-export const appOrder: AppKey[] = ['server', 'chat', 'files', 'code', 'notes', 'tasks', 'gallery', 'media', 'database', 'contacts', 'settings']
+export const appOrder: AppKey[] = ['server', 'fener', 'chat', 'files', 'code', 'notes', 'tasks', 'gallery', 'media', 'database', 'contacts', 'settings']
 
 export function appAllowed(me: Me, id: AppKey): boolean {
   switch (id) {
-    case 'server': return isAdmin(me)
+    case 'server': case 'fener': return isAdmin(me)
     case 'settings': return true
     case 'code': return can(me, 'files', 'view')
     default: return can(me, id, 'view')

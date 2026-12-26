@@ -3,6 +3,16 @@
 Bu dosyadaki her `## [sürüm]` bölümü, GitHub Release notu olarak otomatik kullanılır.
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 
+## [1.3.0] - 2026-12-26
+
+### Eklendi
+- **Dosya Feneri:** sunucuda ne, nerede, ne kadar yer kaplıyor (sadece yönetici, çalışma alanından bağımsız).
+  - Diski paralel tarar; başka disklere ve /proc, /sys gibi sanal dosya sistemlerine geçmez, sabit bağlantıları bir kez sayar, gerçek disk kullanımını ölçer. İlerleme canlı görünür, durdurulabilir.
+  - Klasörler: kutu haritası ve boyuta göre liste, tıklayarak içine inme; en büyük 200 dosya; türlere göre dağılım (video, log, arşiv, node_modules, Docker…).
+  - Öneriler: sistem günlüğü, apt önbelleği, eski loglar, PM2 logları, kullanılmayan Docker imajları, çökme dökümleri, çöp kutusu. Her biri boyutuyla, tek tıkla güvenli temizlik.
+  - Silme sadece Ayarlar'da silme izni verilen klasörlerde; diğer yerler için "Sunucu dosyalarında aç".
+  - Taranan toplam ile disk doluluğu çok farklıysa olası nedeni (silinmiş ama açık tutulan dosyalar) gösterir.
+
 ## [1.2.0] - 2026-12-26
 
 ### Eklendi

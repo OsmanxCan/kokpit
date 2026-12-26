@@ -18,7 +18,8 @@ Tarayıcı → Cloudflare Access (e-posta doğrulama) → Cloudflare Tunnel → 
 10. [Veritabanları](#10-veritabanları)
 11. [Kullanıcılar ve çalışma alanı](#11-kullanıcılar-ve-çalışma-alanı)
 12. [Telefon uygulaması ve bildirimler](#12-telefon-uygulaması-ve-bildirimler)
-13. [Sık karşılaşılan durumlar](#13-sık-karşılaşılan-durumlar)
+13. [Disk doluyor: Dosya Feneri](#13-disk-doluyor-dosya-feneri)
+14. [Sık karşılaşılan durumlar](#14-sık-karşılaşılan-durumlar)
 
 ---
 
@@ -254,7 +255,18 @@ Kokpit'i ayrı bir uygulama indirmeden telefonuna kurabilirsin. Panelin **https*
 
 Bildirimler dış bir servis hesabı gerektirmez: sunucu kendi anahtarını üretir (`/var/lib/kokpit/vapid.pem`) ve içeriği şifreleyip tarayıcının bildirim servisine gönderir. Sunucunun bu servislere (fcm.googleapis.com, push.services.mozilla.com, push.apple.com) https ile çıkabilmesi gerekir. Test bildirimi gelmiyorsa giden bağlantıları engelleyen bir firewall kuralı olup olmadığına bak.
 
-## 13. Sık karşılaşılan durumlar
+## 13. Disk doluyor: Dosya Feneri
+
+Diskin neyle dolduğunu görmek için uygulamalardan **Dosya Feneri**'ni aç (sadece yönetici).
+
+1. **Diski tara**'ya bas. Birkaç saniye ile birkaç dakika sürer; dosyaların içeriği açılmaz.
+2. **Klasörler** sekmesinde en büyük kutuya tıklayarak içine in; neyin yer kapladığını bulana kadar devam et. **En büyük dosyalar** tek tek büyük dosyaları, **Türler** neyin (log, video, node_modules, Docker…) ağır bastığını gösterir.
+3. **Öneriler** sekmesinde güvenle temizlenebilecek şeyler boyutlarıyla listelenir: sistem günlüğü (son 200 MB kalır), apt önbelleği, eski döndürülmüş loglar, PM2 logları, kullanılmayan Docker imajları, çökme dökümleri. Düğmeye basıp onaylaman yeter.
+4. Bir dosyayı silmek için o klasörün **Ayarlar → Dosyalar ve terminal**'de silme izni olan bir kök içinde olması gerekir. Diğer yerlerde Fener sadece yolu gösterir; gerekirse terminalden silersin.
+
+Fener'in bulduğu toplam diskte görünen doluluktan çok azsa, büyük ihtimalle silinmiş ama hâlâ bir program tarafından açık tutulan bir dosya vardır (çoğunlukla log). `sudo lsof +L1` ile bulup ilgili servisi yeniden başlatınca alan geri gelir.
+
+## 14. Sık karşılaşılan durumlar
 
 **Panel açılmıyor**
 ```bash

@@ -8,6 +8,7 @@ import { MeProvider, can, isAdmin, useMe } from './lib/me'
 import { DesktopProvider } from './lib/desktop'
 import { onNotificationOpen } from './lib/pwa'
 import { Share } from './pages/Share'
+import { Fener } from './pages/Fener'
 import type { AppId } from './lib/api'
 import { Login } from './pages/Login'
 import { Overview } from './pages/Overview'
@@ -126,6 +127,7 @@ function Shell() {
           <Route path="/paylas" element={<Share />} />
           <Route path="/sunucu" element={<A><Overview /></A>} />
           <Route path="/sistem" element={<A><System /></A>} />
+          <Route path="/fener" element={<A><Fener /></A>} />
           <Route path="/uptime" element={<A><Uptime /></A>} />
           <Route path="/firewall" element={<A><Firewall /></A>} />
           <Route path="/saldirilar" element={<A><Attacks /></A>} />

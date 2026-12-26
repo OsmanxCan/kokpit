@@ -2,7 +2,7 @@
 import {
   Activity, ArrowUpCircle, Bell, BrickWall, Boxes, Clapperboard, Code2, Contact, Cpu, Database, Folder, FolderOpen, Globe, Images,
   LayoutDashboard, ListFilter, MessagesSquare, NotebookPen, Radar, Rocket, ScrollText, Server, Settings, ShieldCheck, SquareKanban,
-  SquareTerminal, type LucideIcon,
+  SquareTerminal, Search, type LucideIcon,
 } from 'lucide-react'
 import type { AppKey } from '../../lib/desktop'
 import { cn } from '../ui'
@@ -11,6 +11,7 @@ export interface AppDef { id: AppKey; to: string; name: string; desc: string; ic
 
 export const appDefs: Record<AppKey, AppDef> = {
   server: { id: 'server', to: '/sunucu', name: 'Sunucu', desc: 'Durum, siteler, deploy ve güvenlik', icon: Server, hue: 70 },
+  fener: { id: 'fener', to: '/fener', name: 'Dosya Feneri', desc: 'Diskte ne, nerede, ne kadar yer kaplıyor', icon: Search, hue: 45 },
   chat: { id: 'chat', to: '/sohbet', name: 'Sohbet', desc: 'Birebir ve grup mesajlaşma', icon: MessagesSquare, hue: 145 },
   files: { id: 'files', to: '/dosyalarim', name: 'Dosyalarım', desc: 'Kişisel dosyalar ve paylaşım', icon: Folder, hue: 220 },
   code: { id: 'code', to: '/kod', name: 'Kod', desc: 'Metin ve kod düzenleyici', icon: Code2, hue: 190 },

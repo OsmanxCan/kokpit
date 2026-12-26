@@ -249,6 +249,29 @@ PWA'dan önce bütün bilinen eksikler kapatıldı:
 - [x] **Deploy:** token ile girişte kullanıcı adı proje ayarından verilebilir (Bitbucket gibi sağlayıcılar).
 - [x] **Testler:** her test paketi kendi veritabanını kullanır; `go test ./...` paralel çalışır.
 
+## 1.3: Dosya Feneri
+
+Sunucuda ne, nerede, ne kadar yer kaplıyor? Sadece yöneticiye açık bir sunucu uygulaması (çalışma alanından bağımsız).
+
+- **Tarama:** seçilen diskin kökünden başlayarak paralel tarama; diğer disklere ve sanal dosya sistemlerine (/proc, /sys, /run…) geçmez, sabit bağlantılar bir kez sayılır, gerçek disk kullanımı (blok) ölçülür. İlerleme canlı görünür, iptal edilebilir. Sonuç bellekte tutulur.
+- **Klasörler:** kutu haritası ve boyuta göre sıralı liste; tıklayarak içine inilir, üst klasörlere iz bağlantısıyla dönülür. Her klasörde en büyük dosyalar da listelenir.
+- **En büyük dosyalar:** bütün diskteki en büyük 200 dosya.
+- **Türler:** video, görsel, arşiv, log, veritabanı, kod/bağımlılık (node_modules), Docker gibi gruplara göre dağılım.
+- **Öneriler ve temizlik:** sistem günlüğü (journal), apt önbelleği, döndürülmüş eski loglar, PM2 logları, Docker'ın kullanılmayan imajları ve derleme önbelleği, çökme dökümleri. Her biri boyutuyla gösterilir, tek tıkla güvenli komutla temizlenir.
+- **Silme:** sadece Ayarlar > Dosyalar ve terminal'de silme izni verilen klasörlerin içinde (dosya gezginiyle aynı kural). Diğer yerler için "Sunucu dosyalarında aç" veya terminal yönlendirmesi.
+- Dosya adları ve boyutları gösterilir, içerikleri açılmaz.
+
+### Test listesi
+- [ ] Kök diskin taranması; Fener'deki toplamın `df` ile yakın çıkması
+- [ ] Klasörlere inip çıkma, kutu haritası (bilgisayar ve telefon)
+- [ ] En büyük dosyalar ve türler
+- [ ] Temizlik önerileri (journal, apt, eski loglar) ve kazanılan alan
+- [ ] İzinli klasörde silme; izinsiz yerde silme düğmesinin çıkmaması
+
+## 1.4: Masaüstünde pencere modu (isteğe bağlı)
+
+İki uygulamayı yan yana açmak (örneğin Sohbet ve Görevler); telefon tam ekran kalır.
+
 ## Yayımlanan sürümler
 
 | Sürüm | Öne çıkanlar |
