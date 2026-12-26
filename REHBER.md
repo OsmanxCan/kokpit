@@ -264,6 +264,11 @@ Diskin neyle dolduğunu görmek için uygulamalardan **Dosya Feneri**'ni aç (sa
 3. **Öneriler** sekmesinde güvenle temizlenebilecek şeyler boyutlarıyla listelenir: sistem günlüğü (son 200 MB kalır), apt önbelleği, eski döndürülmüş loglar, PM2 logları, kullanılmayan Docker imajları, çökme dökümleri. Düğmeye basıp onaylaman yeter.
 4. Bir dosyayı silmek için o klasörün **Ayarlar → Dosyalar ve terminal**'de silme izni olan bir kök içinde olması gerekir. Diğer yerlerde Fener sadece yolu gösterir; gerekirse terminalden silersin.
 
+**1.2.0 ve önceki sürümden güncellediysen:** port tarama tespitinin eski log kuralı `/var/log/syslog` ve `/var/log/kern.log` dosyalarını gigabaytlarca büyütmüş olabilir (içlerinde `KOKPIT-TARAMA` satırları). Güncellemeden sonra bu kural kendiliğinden kalkar. Birikmiş logları temizlemek için Fener'in Öneriler sekmesinden eski logları ve sistem günlüğünü temizle, aktif iki dosyayı da boşalt:
+```bash
+sudo truncate -s 0 /var/log/syslog /var/log/kern.log
+```
+
 Fener'in bulduğu toplam diskte görünen doluluktan çok azsa, büyük ihtimalle silinmiş ama hâlâ bir program tarafından açık tutulan bir dosya vardır (çoğunlukla log). `sudo lsof +L1` ile bulup ilgili servisi yeniden başlatınca alan geri gelir.
 
 ## 14. Sık karşılaşılan durumlar

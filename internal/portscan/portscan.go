@@ -126,6 +126,7 @@ type Engine struct {
 	resolver  func(ctx context.Context, ip string) (string, bool)
 
 	logRule  string          // "aktif" | hata mesajı
+	nflog    bool            // engellenen paketler NFLOG ile doğrudan geliyor (diske log yazılmıyor)
 	unbusy   map[string]bool // kaldırma denemesi süren IP'ler
 	dirty    bool
 	idSeq    int
@@ -768,8 +769,15 @@ func (e *Engine) Report(since time.Duration, buckets int) Report {
 
 // ---------- canlı log okuma ----------
 
-// Run kernel logunu canlı okur. İlk açılışta son 7 günü, sonra kaldığı yerden devam eder.
+// Run engellenen paketleri canlı okur: Kokpit'in kuralından gelenleri NFLOG ile, UFW'nin
+// kendi (sınırlı) loglarını kernel logundan. İlk açılışta son 7 günün logunu da okur.
 func (e *Engine) Run() {
+	if c, err := openNflog(nflogGroup); err == nil {
+		e.mu.Lock()
+		e.nflog = true
+		e.mu.Unlock()
+		go e.readNflog(c)
+	}
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		for now := range t.C {
@@ -842,23 +850,75 @@ func (e *Engine) classifyOld(s Scan) {
 	}
 }
 
-// ensureRule engellenen paketler için IP başına sınırlı log kuralını ekler.
+// readNflog NFLOG soketinden gelen paketleri işler. Soket koparsa yeniden açmayı dener;
+// açılamazsa LOG kuralına geri dönülür.
+func (e *Engine) readNflog(c *nflogConn) {
+	for {
+		c.read(func(p Packet) {
+			if e.cfg().Off {
+				return
+			}
+			if s := e.Feed(p); s != nil {
+				go e.Classify(*s)
+			}
+		})
+		c.Close()
+		time.Sleep(5 * time.Second)
+		var err error
+		if c, err = openNflog(nflogGroup); err != nil {
+			e.mu.Lock()
+			e.nflog = false
+			e.mu.Unlock()
+			e.ensureRule()
+			return
+		}
+	}
+}
+
+// ensureRule engellenen paketler için IP başına sınırlı kuralı ekler.
 // UFW yeniden yüklendiğinde kural silinebileceği için düzenli olarak kontrol edilir.
 func (e *Engine) ensureRule() {
-	status := EnsureLogRule(!e.cfg().Off)
+	e.mu.Lock()
+	useNflog := e.nflog
+	e.mu.Unlock()
+	want, other := logRuleArgs, nflogRuleArgs
+	if useNflog {
+		want, other = nflogRuleArgs, logRuleArgs
+	}
+	status := EnsureLogRule(!e.cfg().Off, want, append([][]string{other}, legacyRuleArgs...)...)
+	if useNflog && status == "aktif" {
+		status = "aktif (paketler doğrudan Kokpit'e geliyor, diske log yazılmıyor)"
+	}
 	e.mu.Lock()
 	e.logRule = status
 	e.mu.Unlock()
 }
 
-var ruleArgs = []string{"-m", "hashlimit", "--hashlimit-upto", "120/minute", "--hashlimit-burst", "200",
-	"--hashlimit-mode", "srcip", "--hashlimit-name", "kokpit_tarama",
-	"-m", "limit", "--limit", "3000/minute", "--limit-burst", "3000",
-	"-j", "LOG", "--log-prefix", logPrefix, "--log-level", "6"}
+var perIP = []string{"-m", "hashlimit", "--hashlimit-upto", "120/minute", "--hashlimit-burst", "200",
+	"--hashlimit-mode", "srcip", "--hashlimit-name", "kokpit_tarama"}
 
-// EnsureLogRule log kuralını ekler (on) veya kaldırır. Durumu açıklayan bir metin döner:
-// "aktif", "kapalı" veya hata.
-func EnsureLogRule(on bool) string {
+// nflogRuleArgs paketleri kernel loguna yazmadan Kokpit'e iletir.
+var nflogRuleArgs = append(append([]string{}, perIP...),
+	"-m", "limit", "--limit", "3000/minute", "--limit-burst", "3000",
+	"-j", "NFLOG", "--nflog-group", "6464", "--nflog-prefix", "kokpit-tarama")
+
+// logRuleArgs NFLOG kullanılamazsa: kernel loguna yazar, bu yüzden toplamda dakikada
+// en fazla 60 satır (günde ~20 MB).
+var logRuleArgs = append(append([]string{}, perIP...),
+	"-m", "limit", "--limit", "60/minute", "--limit-burst", "120",
+	"-j", "LOG", "--log-prefix", logPrefix, "--log-level", "6")
+
+// legacyRuleArgs eski sürümlerin eklediği kurallar; görülürse silinir. 1.2.0 ve öncesi
+// dakikada 3000 satıra kadar kernel loguna yazıyordu (syslog, kern.log ve journal'da
+// günde gigabaytlarca yer).
+var legacyRuleArgs = [][]string{
+	append(append([]string{}, perIP...), "-m", "limit", "--limit", "3000/minute", "--limit-burst", "3000",
+		"-j", "LOG", "--log-prefix", logPrefix, "--log-level", "6"),
+}
+
+// EnsureLogRule want kuralını ekler (on) veya kaldırır; remove'daki kuralları her
+// durumda siler. Durumu açıklayan bir metin döner: "aktif", "kapalı" veya hata.
+func EnsureLogRule(on bool, want []string, remove ...[]string) string {
 	type fam struct{ bin, chain string }
 	fams := []fam{{"iptables", "ufw-after-logging-input"}, {"ip6tables", "ufw6-after-logging-input"}}
 	status := "aktif"
@@ -866,7 +926,16 @@ func EnsureLogRule(on bool) string {
 		if _, err := exec.LookPath(f.bin); err != nil {
 			return "iptables bulunamadı; UFW'nin kendi (dakikada birkaç satırla sınırlı) logları kullanılıyor"
 		}
-		args := append([]string{"-w", "-C", f.chain}, ruleArgs...)
+		if _, err := exec.LookPath(f.bin); err == nil {
+			for _, old := range remove {
+				for exec.Command(f.bin, append([]string{"-w", "-C", f.chain}, old...)...).Run() == nil {
+					if exec.Command(f.bin, append([]string{"-w", "-D", f.chain}, old...)...).Run() != nil {
+						break
+					}
+				}
+			}
+		}
+		args := append([]string{"-w", "-C", f.chain}, want...)
 		exists := exec.Command(f.bin, args...).Run() == nil
 		switch {
 		case on && !exists:

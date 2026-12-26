@@ -3,6 +3,11 @@
 Bu dosyadaki her `## [sürüm]` bölümü, GitHub Release notu olarak otomatik kullanılır.
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 
+## [Yayımlanmamış]
+
+### Düzeltildi
+- **Port tarama tespiti diski dolduruyordu.** Engellenen paketler için eklenen log kuralı dakikada 3000 satıra kadar kernel loguna yazıyordu; bu satırlar `syslog`, `kern.log` ve journal'a birlikte düştüğü için sürekli taranan bir sunucuda günde gigabaytlarca yer kaplıyordu. Paketler artık NFLOG ile doğrudan Kokpit'e geliyor ve diske hiç yazılmıyor. Eski kural güncellemeden sonra kendiliğinden kaldırılıyor. NFLOG kullanılamayan sistemlerde log kuralı dakikada 60 satırla sınırlı. Daha önce birikmiş logları temizlemek için REHBER'deki "Disk doluyor" bölümüne bak.
+
 ## [1.3.0] - 2026-12-26
 
 ### Eklendi

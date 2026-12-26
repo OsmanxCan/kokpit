@@ -252,7 +252,7 @@ export function PortScans({ switcher }: { switcher: ReactNode }) {
         <Alert tone="amber" title="Port tarama tespiti kapalı">
           <div className="flex flex-wrap items-center justify-between gap-3"><span>Ayarlardan açabilirsin.</span><Button size="sm" onClick={() => setSettings(true)}>Ayarlar</Button></div>
         </Alert>
-      ) : r.logRule && r.logRule !== 'aktif' ? (
+      ) : r.logRule && !r.logRule.startsWith('aktif') ? (
         <Alert tone="amber" title="Tespit sınırlı çalışıyor">{r.logRule}</Alert>
       ) : null}
       {cfg.autoBan && !data.ufwActive && <Alert tone="kirmizi" title="Otomatik engelleme çalışamaz">UFW kapalı olduğu için IP'ler engellenemiyor. Firewall sayfasından aç.</Alert>}
