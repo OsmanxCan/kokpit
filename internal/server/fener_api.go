@@ -55,7 +55,7 @@ func (s *Server) fenerDisks() []fenerDisk {
 	}
 	if len(out) == 0 {
 		free, total := fener.Free("/")
-		out = append(out, fenerDisk{Mount: "/", Total: total, Used: total - free, Free: free})
+		out = append(out, fenerDisk{Mount: "/", Total: total, Used: fener.Used("/"), Free: free})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Mount < out[j].Mount })
 	return out

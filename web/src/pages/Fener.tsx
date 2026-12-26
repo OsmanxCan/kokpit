@@ -134,14 +134,15 @@ export function Fener() {
 }
 
 function DiskBar({ d, scanned }: { d: Disk; scanned?: number }) {
-  const used = d.total - d.free
-  const p = d.total ? (used / d.total) * 100 : 0
+  // df ile aynı hesap: ext4'ün root için ayırdığı alan (genelde %5) dolu sayılmaz
+  const used = d.used
+  const p = used + d.free ? (used / (used + d.free)) * 100 : 0
   return (
     <Card className="p-4">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-2 text-sm">
         <HardDrive size={15} className="self-center text-muted-foreground" />
         <span className="font-medium">{d.mount}</span>
-        <span className="text-muted-foreground">{bytes(used)} / {bytes(d.total)} dolu</span>
+        <span className="text-muted-foreground">%{Math.round(p)} ({bytes(used)} / {bytes(d.total)}) dolu</span>
         <span className={cn('ml-auto font-medium tabular-nums', p >= 90 ? 'text-destructive' : p >= 75 ? 'text-warning' : '')}>{bytes(d.free)} boş</span>
       </div>
       <div className="h-2.5 overflow-hidden rounded-full bg-muted">

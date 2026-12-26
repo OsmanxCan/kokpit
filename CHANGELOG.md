@@ -3,7 +3,12 @@
 Bu dosyadaki her `## [sürüm]` bölümü, GitHub Release notu olarak otomatik kullanılır.
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 
-## [Yayımlanmamış]
+## [1.3.2] - 2026-12-26
+
+### Düzeltildi
+- Dosya Feneri disk doluluğunu sistem sayfasından ve `df`'ten farklı (yaklaşık %5 fazla) gösteriyordu: ext4'ün root için ayırdığı alanı dolu sayıyordu. Artık aynı hesap kullanılıyor ve yüzde de gösteriliyor.
+
+## [1.3.1] - 2026-12-26
 
 ### Düzeltildi
 - **Port tarama tespiti diski dolduruyordu.** Engellenen paketler için eklenen log kuralı dakikada 3000 satıra kadar kernel loguna yazıyordu; bu satırlar `syslog`, `kern.log` ve journal'a birlikte düştüğü için sürekli taranan bir sunucuda günde gigabaytlarca yer kaplıyordu. Paketler artık NFLOG ile doğrudan Kokpit'e geliyor ve diske hiç yazılmıyor. Eski kural güncellemeden sonra kendiliğinden kaldırılıyor. NFLOG kullanılamayan sistemlerde log kuralı dakikada 60 satırla sınırlı. Daha önce birikmiş logları temizlemek için REHBER'deki "Disk doluyor" bölümüne bak.
