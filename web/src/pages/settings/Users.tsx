@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Ban, CircleCheck, Copy, EllipsisVertical, Link2, LogOut, MonitorSmartphone, Plus, Share2, Trash2, UserCog, HardDrive } from 'lucide-react'
 import { api, type InviteResp, type PanelUser, type Role, type SessionT, type WorkspaceT } from '../../lib/api'
 import { usePoll } from '../../lib/hooks'
-import { bytes, dateTime } from '../../lib/format'
+import { bytes, dateTime, timeLeft } from '../../lib/format'
 import { Avatar, presence } from '../../components/people'
 import { SessionList } from '../../components/account'
 import { copyText } from '../../components/db/common'
@@ -22,7 +22,7 @@ function statusTag(u: PanelUser) {
   return null
 }
 
-type Act = { kind: 'role' | 'sessions' | 'delete' | 'quota'; user: PanelUser } | { kind: 'link'; user: string; link: InviteResp } | null
+type Act = { kind: 'role' | 'sessions' | 'delete' | 'quota' | 'reinvite'; user: PanelUser } | { kind: 'link'; user: string; link: InviteResp } | null
 
 export function UsersTab() {
   const { data, error, reload } = usePoll<{ users: PanelUser[]; me: string }>('/api/users', 30000)
@@ -45,13 +45,6 @@ export function UsersTab() {
     try {
       await api.put(`/api/users/${encodeURIComponent(u.username)}`, { status })
       toast.ok(status === 'suspended' ? `${u.username} askıya alındı; oturumları kapatıldı` : `${u.username} yeniden etkin`)
-      reload()
-    } catch (e) { toast.err((e as Error).message) }
-  }
-  async function reinvite(u: PanelUser) {
-    try {
-      const r = await api.post<InviteResp>(`/api/users/${encodeURIComponent(u.username)}/invite`)
-      setAct({ kind: 'link', user: u.username, link: r })
       reload()
     } catch (e) { toast.err((e as Error).message) }
   }
@@ -89,7 +82,7 @@ export function UsersTab() {
                 )}>
                   {(c) => (
                     <>
-                      {u.status === 'invited' && <MenuItem onClick={() => { c(); reinvite(u) }}><Link2 size={16} /> Yeni davet bağlantısı</MenuItem>}
+                      {u.status === 'invited' && <MenuItem onClick={() => { c(); setAct({ kind: 'reinvite', user: u }) }}><Link2 size={16} /> Yeni davet bağlantısı</MenuItem>}
                       {!lastAdmin(u) && <MenuItem onClick={() => { c(); setAct({ kind: 'role', user: u }) }}><UserCog size={16} /> Rolü değiştir</MenuItem>}
                       <MenuItem onClick={() => { c(); setAct({ kind: 'quota', user: u }) }}><HardDrive size={16} /> Depolama kotası</MenuItem>
                       {u.status !== 'invited' && <MenuItem onClick={() => { c(); setAct({ kind: 'sessions', user: u }) }}><MonitorSmartphone size={16} /> Oturumlar</MenuItem>}
@@ -118,6 +111,7 @@ export function UsersTab() {
       <InviteDialog open={inviting} roles={roleList} onClose={() => setInviting(false)}
         onDone={(r, name) => { setInviting(false); setAct({ kind: 'link', user: name, link: r }); reload() }} />
       {act?.kind === 'link' && <InviteLinkDialog user={act.user} link={act.link} onClose={close} />}
+      {act?.kind === 'reinvite' && <ReinviteDialog user={act.user} onClose={close} onDone={(r) => { setAct({ kind: 'link', user: act.user.username, link: r }); reload() }} />}
       {act?.kind === 'role' && <RoleDialog user={act.user} roles={roleList} self={act.user.username === data.me} onClose={close} onDone={() => { close(); reload() }} />}
       {act?.kind === 'quota' && <QuotaDialog user={act.user} defaultGB={ws.data?.defaultQuotaGB ?? 0} onClose={close} onDone={() => { close(); reload() }} />}
       {act?.kind === 'sessions' && <UserSessionsDialog user={act.user} onClose={close} />}
@@ -135,6 +129,41 @@ function RoleSelect({ value, onChange, roles }: { value: string; onChange: (v: s
   )
 }
 
+function ValidFor({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  return (
+    <Field label="Bağlantı ne kadar geçerli olsun?" hint="Kişi bağlantıyı hemen açamayacaksa daha uzun seç.">
+      <Select value={String(value)} onChange={(e) => onChange(Number(e.target.value))} className="w-full">
+        <option value="10">10 dakika</option>
+        <option value="60">1 saat</option>
+        <option value="1440">1 gün</option>
+        <option value="10080">7 gün</option>
+      </Select>
+    </Field>
+  )
+}
+
+function ReinviteDialog({ user, onClose, onDone }: { user: PanelUser; onClose: () => void; onDone: (r: InviteResp) => void }) {
+  const [minutes, setMinutes] = useState(10)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  async function submit() {
+    setBusy(true); setErr(null)
+    try {
+      onDone(await api.post<InviteResp>(`/api/users/${encodeURIComponent(user.username)}/invite`, { minutes }))
+    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open onClose={onClose} title="Yeni davet bağlantısı"
+      description={<><b className="font-medium text-foreground">{user.username}</b> için önceki bağlantı geçersiz olur.</>}
+      footer={<><Button variant="ghost" onClick={onClose}>Vazgeç</Button><Button variant="default" onClick={submit} loading={busy}>Bağlantı oluştur</Button></>}>
+      <div className="grid gap-4">
+        <ValidFor value={minutes} onChange={setMinutes} />
+        {err && <ErrorBox>{err}</ErrorBox>}
+      </div>
+    </Dialog>
+  )
+}
+
 function roleHint(id: string, roles: Role[]) {
   if (id === 'admin') return 'Sunucu paneli dahil her şeye erişir. Sadece güvendiğin kişilere ver.'
   if (id === 'member') return 'Sadece çalışma alanı uygulamaları; sunucu sayfalarını göremez.'
@@ -145,16 +174,17 @@ function InviteDialog({ open, roles, onClose, onDone }: { open: boolean; roles: 
   const [username, setUsername] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [role, setRole] = useState('member')
+  const [minutes, setMinutes] = useState(10)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const valid = USERNAME_RE.test(username)
 
-  function reset() { setUsername(''); setDisplayName(''); setRole('member'); setErr(null) }
+  function reset() { setUsername(''); setDisplayName(''); setRole('member'); setMinutes(10); setErr(null) }
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
     setBusy(true); setErr(null)
     try {
-      const r = await api.post<InviteResp>('/api/users/invite', { username, displayName: displayName.trim() || undefined, role })
+      const r = await api.post<InviteResp>('/api/users/invite', { username, displayName: displayName.trim() || undefined, role, minutes })
       onDone(r, username)
       reset()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -174,6 +204,7 @@ function InviteDialog({ open, roles, onClose, onDone }: { open: boolean; roles: 
         <Field label="Rol" hint={roleHint(role, roles)}>
           <RoleSelect value={role} onChange={setRole} roles={roles} />
         </Field>
+        <ValidFor value={minutes} onChange={setMinutes} />
         {err && <ErrorBox>{err}</ErrorBox>}
         <button type="submit" hidden />
       </form>
@@ -195,7 +226,7 @@ function InviteLinkDialog({ user, link, onClose }: { user: string; link: InviteR
           {canShare && <Button onClick={() => navigator.share({ title: 'Kokpit daveti', url }).catch(() => {})} className="flex-1"><Share2 size={14} /> Paylaş</Button>}
         </div>
         <p className="text-[13px] text-muted-foreground">
-          Bağlantı <b className="font-medium text-foreground">{dateTime(link.expiresAt)}</b> tarihine kadar geçerli ve sadece bir kez kullanılabilir.
+          Bağlantı <b className="font-medium text-foreground">{timeLeft(link.expiresAt)}</b> geçerli (son: {dateTime(link.expiresAt)}) ve sadece bir kez kullanılabilir.
           Bu pencereyi kapattıktan sonra bağlantı tekrar gösterilemez; gerekirse yenisini oluşturursun.
         </p>
       </div>

@@ -3,6 +3,16 @@
 Bu dosyadaki her `## [sürüm]` bölümü, GitHub Release notu olarak otomatik kullanılır.
 Biçim: [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/), sürümleme: [SemVer](https://semver.org/lang/tr/).
 
+## [1.4.1] - 2026-12-27
+
+### Değişti
+- Davet bağlantısının süresi seçilebiliyor: 10 dakika (varsayılan), 1 saat, 1 gün veya 7 gün. Kalan süre açıkça yazılıyor; önceden 7 gün sonrasının saati, bağlantı hemen bitecekmiş gibi görünüyordu. Kişi 2FA kurulumuna başlayınca bitirmesi için en az 30 dakikası olur.
+
+### Düzeltildi
+- **Davetle hesap açarken 2FA kodu hep hatalı çıkabiliyordu.** Telefonda doğrulama uygulamasına geçip dönünce sayfa yenilenirse yeni bir anahtar üretiliyor, uygulamaya eklenen kayıt işe yaramıyordu. Artık aynı anahtarla kaldığı yerden devam ediyor.
+- 2FA kurulumunda telefondan açanlar için "Bu telefondaki uygulamaya ekle" düğmesi: kendi ekranındaki QR okutulamaz.
+- Kod tutmayınca telefonun saati yanlışsa ne kadar şaştığı yazıyor.
+
 ## [1.4.0] - 2026-12-27
 
 ### Eklendi

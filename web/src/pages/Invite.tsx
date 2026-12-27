@@ -4,11 +4,28 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Check, LinkIcon, ShieldCheck } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
-import { dateTime } from '../lib/format'
+import { dateTime, timeLeft } from '../lib/format'
 import { Logo } from '../components/Layout'
 import { NewPasswordFields, OtpInput, TwoFAQR, passwordOk } from '../components/account'
 import { Button, Card, ErrorBox, Field, Loading, cn } from '../components/ui'
 
+// Telefonda doğrulama uygulamasına geçip dönünce sayfa baştan yüklenebilir. Anahtar saklanmazsa
+// yenisi üretilir ve uygulamaya az önce eklenen kayıt hep yanlış kod verir.
+const KEY = 'kokpit.davet'
+function saved(token: string): string | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as { token: string; secret: string } | null
+    return v?.token === token ? v.secret : undefined
+  } catch { return undefined }
+}
+function save(token: string, secret: string | null) {
+  try {
+    if (secret) localStorage.setItem(KEY, JSON.stringify({ token, secret }))
+    else localStorage.removeItem(KEY)
+  } catch { /* depolama kapalı: anahtar sadece bu sayfada kalır */ }
+}
+
+interface Secret { secret: string; url: string; reused?: boolean }
 interface InviteInfo { username: string; displayName: string; expiresAt: number }
 
 export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
@@ -19,7 +36,7 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
   const [step, setStep] = useState<1 | 2>(1)
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
-  const [secret, setSecret] = useState<{ secret: string; url: string } | null>(null)
+  const [secret, setSecret] = useState<Secret | null>(null)
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -38,7 +55,9 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
     e.preventDefault()
     setBusy(true); setErr(null)
     try {
-      setSecret(await api.post<{ secret: string; url: string }>(`/api/invite/${encodeURIComponent(token)}/start`, { password: pw }))
+      const r = await api.post<Secret>(`/api/invite/${encodeURIComponent(token)}/start`, { password: pw, secret: secret?.secret ?? saved(token) })
+      save(token, r.secret)
+      setSecret(r)
       setStep(2)
     } catch (e) {
       handle(e)
@@ -50,6 +69,7 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
     setBusy(true); setErr(null)
     try {
       const r = await api.post<{ ok: boolean; username: string; session?: boolean; error?: string }>(`/api/invite/${encodeURIComponent(token)}/complete`, { password: pw, code })
+      save(token, null)
       if (r.session === false) {
         setNoSession(r.error || 'Hesabın hazır ama şu an giriş yapılamıyor.')
         return
@@ -64,7 +84,7 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
 
   // Bağlantı bu sırada geçersiz olduysa (süre doldu, başka cihazda kullanıldı) formu bırakıp hata ekranını göster
   function handle(e: unknown) {
-    if (e instanceof ApiError && e.status === 404) setLoadErr(e.message || 'Davet bağlantısı geçersiz veya süresi dolmuş')
+    if (e instanceof ApiError && e.status === 404) { save(token, null); setLoadErr(e.message || 'Davet bağlantısı geçersiz veya süresi dolmuş') }
     else setErr((e as Error).message)
   }
 
@@ -96,7 +116,7 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
             <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-destructive/10 text-destructive"><LinkIcon size={20} /></div>
             <h1 className="text-lg font-semibold">Bu davet bağlantısı kullanılamıyor</h1>
             <p className="mt-1.5 text-sm text-muted-foreground">{loadErr.replace(/\.$/, '')}.</p>
-            <p className="mt-3 text-sm text-muted-foreground">Davet bağlantıları 7 gün geçerlidir ve sadece bir kez kullanılabilir. Seni davet eden yöneticiden yeni bir bağlantı iste.</p>
+            <p className="mt-3 text-sm text-muted-foreground">Davet bağlantıları sınırlı süre geçerlidir ve sadece bir kez kullanılabilir. Seni davet eden yöneticiden yeni bir bağlantı iste.</p>
             <a href="/" className="mt-5 inline-block"><Button>Giriş sayfasına git</Button></a>
           </Card>
         ) : !info ? <Loading /> : (
@@ -112,7 +132,7 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
                 <NewPasswordFields pw={pw} pw2={pw2} onPw={setPw} onPw2={setPw2} label="Şifre" />
                 {err && <ErrorBox>{err}</ErrorBox>}
                 <Button type="submit" variant="default" loading={busy} disabled={!passwordOk(pw, pw2)} className="w-full">Devam</Button>
-                <p className="text-center text-xs text-muted-foreground">Bağlantının son geçerlilik zamanı: {dateTime(info.expiresAt)}</p>
+                <p className="text-center text-xs text-muted-foreground">Bağlantı {timeLeft(info.expiresAt)} daha geçerli ({dateTime(info.expiresAt)})</p>
               </form>
             ) : secret && (
               <form onSubmit={complete} className="grid gap-5">
@@ -120,6 +140,7 @@ export function Invite({ onDone }: { onDone: () => void | Promise<void> }) {
                   <h2 className="font-semibold">İki adımlı doğrulamayı kur</h2>
                   <p className="text-sm text-muted-foreground">Kokpit'e her girişte şifrenle birlikte telefonundaki 6 haneli kodu da gireceksin.</p>
                 </div>
+                {secret.reused && <p className="rounded-lg border bg-muted/50 px-3 py-2 text-sm">Kaldığın yerden devam ediyorsun. Kokpit'i doğrulama uygulamana eklediysen yeniden ekleme, oradaki kodu gir.</p>}
                 <TwoFAQR secret={secret.secret} url={secret.url} />
                 <Field label="Uygulamadaki 6 haneli kod" htmlFor="inv-code">
                   <OtpInput id="inv-code" value={code} onChange={setCode} large />

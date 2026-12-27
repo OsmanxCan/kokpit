@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,9 +30,9 @@ import (
 )
 
 const (
-	inviteTTL      = 7 * 24 * time.Hour
-	inviteTOTPTTL  = 15 * time.Minute
-	onlineWindow   = 120 // saniye: bu süre içinde görülen oturum = çevrimiçi
+	inviteTTL      = 10 * time.Minute // süre seçilmezse
+	inviteTOTPTTL  = 30 * time.Minute // 2FA kurulumuna başlayana tanınan süre
+	onlineWindow   = 120              // saniye: bu süre içinde görülen oturum = çevrimiçi
 	minPasswordLen = 12
 	msgInviteBad   = "Davet bağlantısı geçersiz veya süresi dolmuş"
 	msgTooMany     = "Çok fazla hatalı deneme. 15 dakika sonra tekrar dene."
@@ -194,13 +196,30 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"users": out, "me": sess(r).Username})
 }
 
+// inviteTTLs yöneticinin seçebildiği geçerlilik süreleri (dakika).
+var inviteTTLs = []int{10, 60, 24 * 60, 7 * 24 * 60}
+
+// inviteFor istenen süreyi çözer; 0 varsayılandır.
+func inviteFor(minutes int) (time.Duration, bool) {
+	if minutes == 0 {
+		return inviteTTL, true
+	}
+	return time.Duration(minutes) * time.Minute, slices.Contains(inviteTTLs, minutes)
+}
+
 func (s *Server) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username    string `json:"username"`
 		DisplayName string `json:"displayName"`
 		Role        string `json:"role"`
+		Minutes     int    `json:"minutes"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	ttl, ok := inviteFor(req.Minutes)
+	if !ok {
+		writeErr(w, 400, "Geçersiz davet süresi")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -222,7 +241,7 @@ func (s *Server) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, hash := newInviteToken()
-	u.InviteHash, u.InviteExpires = hash, time.Now().Add(inviteTTL).Unix()
+	u.InviteHash, u.InviteExpires = hash, time.Now().Add(ttl).Unix()
 	err := s.st.CreateUser(u)
 	s.st.Audit(sess(r).Username, clientIP(r), "kullanici davet", req.Username, err == nil, "rol: "+req.Role+" "+errStr(err))
 	if err != nil {
@@ -240,8 +259,19 @@ func (s *Server) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUserReinvite(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	var req struct {
+		Minutes int `json:"minutes"`
+	}
+	if r.ContentLength != 0 && !readJSON(w, r, &req) {
+		return
+	}
+	ttl, ok := inviteFor(req.Minutes)
+	if !ok {
+		writeErr(w, 400, "Geçersiz davet süresi")
+		return
+	}
 	token, hash := newInviteToken()
-	exp := time.Now().Add(inviteTTL).Unix()
+	exp := time.Now().Add(ttl).Unix()
 	_, err := s.st.ModifyUser(name, func(u *store.User, _ []store.User) error {
 		if u.Status != store.StatusInvited {
 			return errors.New("Sadece daveti tamamlanmamış kullanıcılar için yeni davet oluşturulabilir")
@@ -561,6 +591,7 @@ func (s *Server) handleInviteStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Password string `json:"password"`
+		Secret   string `json:"secret"`
 	}
 	if !readJSONLimit(w, r, &req, 4096) {
 		return
@@ -569,12 +600,24 @@ func (s *Server) handleInviteStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
+	// Telefonda doğrulama uygulamasına geçip dönünce tarayıcı sayfayı baştan yükleyebilir. Yeni
+	// anahtar üretilseydi uygulamaya az önce eklenen kayıt işe yaramazdı. Bekleyen anahtar sadece
+	// onu zaten bilen tarayıcıya geri verilir: bağlantıyı ele geçiren biri onu öğrenemez.
+	if req.Secret != "" && u.InviteTOTP != "" && store.Now() <= u.InviteTOTPExp &&
+		subtle.ConstantTimeCompare([]byte(req.Secret), []byte(u.InviteTOTP)) == 1 {
+		writeJSON(w, map[string]any{"secret": u.InviteTOTP, "url": crypt.TOTPURL("Kokpit", u.Username, u.InviteTOTP), "reused": true})
+		return
+	}
 	secret := crypt.NewTOTPSecret()
 	_, err := s.st.ModifyUser(u.Username, func(x *store.User, _ []store.User) error {
 		if x.InviteHash != hash || x.Status != store.StatusInvited {
 			return errors.New(msgInviteBad)
 		}
-		x.InviteTOTP, x.InviteTOTPExp = secret, time.Now().Add(inviteTOTPTTL).Unix()
+		exp := time.Now().Add(inviteTOTPTTL).Unix()
+		if x.InviteTOTP == "" { // kuruluma başlayanın bağlantısı yarıda bitmesin; sadece bir kez uzar
+			x.InviteExpires = max(x.InviteExpires, exp)
+		}
+		x.InviteTOTP, x.InviteTOTPExp = secret, exp
 		return nil
 	})
 	if err != nil {
@@ -602,13 +645,13 @@ func (s *Server) handleInviteComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.InviteTOTP == "" || store.Now() > u.InviteTOTPExp {
-		writeErr(w, 400, "2FA kurulumu bulunamadı veya süresi doldu; yeniden başlat")
+		writeErr(w, 400, "2FA kurulumunun süresi doldu. Geri'ye basıp yeniden başla.")
 		return
 	}
 	if !useNewTOTP(u.Username, u.InviteTOTP, req.Code) {
 		s.st.AddFail(ip)
 		time.Sleep(500 * time.Millisecond)
-		writeErr(w, 400, "Doğrulama kodu hatalı. Telefonundaki saatin doğru olduğundan emin ol.")
+		writeErr(w, 400, newTOTPError(u.InviteTOTP, req.Code))
 		return
 	}
 	ph, err := crypt.HashPassword(req.Password)
@@ -972,7 +1015,7 @@ func (s *Server) handleMe2FAConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	if !useNewTOTP(si.Username, p.secret, req.Code) {
 		s.st.AddFail(ip)
-		writeErr(w, 400, "Doğrulama kodu hatalı. Telefonundaki saatin doğru olduğundan emin ol.")
+		writeErr(w, 400, newTOTPError(p.secret, req.Code))
 		return
 	}
 	if _, err := s.st.ModifyUser(si.Username, func(u *store.User, _ []store.User) error {

@@ -516,6 +516,7 @@ Gelecek sürümler: LoRa (Meshtastic benzeri cihazlarla uzun mesafe).
 | **1.3.1** | Port tarama tespiti artık diske log yazmıyor (NFLOG); eski kural kendiliğinden kalkıyor |
 | **1.3.2** | Dosya Feneri disk doluluğunu `df` ile aynı hesaplıyor |
 | **1.4.0** | Kokpit Mobil (deneme) için sunucu desteği: telefon kaydı, eşitleme ve köprü, uygulama içi ekranlar, bildirimler, deprem kayıtları |
+| **1.4.1** | Davet: süre seçimi (varsayılan 10 dakika), sayfa yenilenince 2FA kurulumu kaldığı yerden sürer, telefondaki uygulamaya ekleme düğmesi, saat farkı uyarısı |
 
 ## Bilinen eksikler
 

@@ -30,8 +30,8 @@ func inviteToken(t *testing.T, r resp) string {
 	if r.Code != 200 || r.json(&out) != nil || !strings.HasPrefix(out.InvitePath, "/davet/") {
 		t.Fatalf("invite: %d %s", r.Code, r.Body)
 	}
-	if d := out.ExpiresAt - store.Now(); d < 7*86400-60 || d > 7*86400+60 {
-		t.Fatalf("expiry not 7 days: %d", d)
+	if out.ExpiresAt <= store.Now() {
+		t.Fatalf("already expired: %d", out.ExpiresAt)
 	}
 	return strings.TrimPrefix(out.InvitePath, "/davet/")
 }
@@ -117,6 +117,62 @@ func TestInviteFlow(t *testing.T) {
 	// davetli olmayana yeni davet yok
 	if r := e.do("POST", "/api/users/ayse/invite", admin, nil); r.Code != 400 {
 		t.Fatalf("reinvite active: %d", r.Code)
+	}
+}
+
+// Sayfa yenilenince aynı anahtar sürer; anahtarı bilmeyen onu öğrenemez.
+func TestInviteResumeAndDuration(t *testing.T) {
+	e := newTestEnv(t)
+	e.setWorkspace(true)
+	e.addUser("root", roles.Admin)
+	admin := e.login("root")
+	left := func() int64 { u, _ := e.s.st.User("elif"); return u.InviteExpires - store.Now() }
+
+	if r := e.do("POST", "/api/users/invite", admin, map[string]any{"username": "elif", "minutes": 5}); r.Code != 400 {
+		t.Fatalf("odd duration: %d", r.Code)
+	}
+	inviteToken(t, e.do("POST", "/api/users/invite", admin, map[string]any{"username": "elif"}))
+	if l := left(); l < 9*60 || l > 10*60 {
+		t.Fatalf("default duration: %d s", l)
+	}
+	inviteToken(t, e.do("POST", "/api/users/elif/invite", admin, map[string]any{"minutes": 1440}))
+	if l := left(); l < 23*3600 || l > 24*3600 {
+		t.Fatalf("one day: %d s", l)
+	}
+	tok := inviteToken(t, e.do("POST", "/api/users/elif/invite", admin, nil))
+
+	type started struct {
+		Secret string
+		Reused bool
+	}
+	start := func(secret string) (st started) {
+		r := e.do("POST", "/api/invite/"+tok+"/start", "", map[string]any{"password": "cok-guclu-sifre-1", "secret": secret})
+		if r.Code != 200 || r.json(&st) != nil {
+			t.Fatalf("start: %d %s", r.Code, r.Body)
+		}
+		return st
+	}
+	first := start("")
+	if l := left(); l < 29*60 || l > 30*60 {
+		t.Fatalf("starting must leave time to finish: %d s", l)
+	}
+	if again := start(first.Secret); again.Secret != first.Secret || !again.Reused {
+		t.Fatal("a reloaded page must keep its secret")
+	}
+	if other := start("BASKA"); other.Secret == first.Secret || other.Reused {
+		t.Fatal("the pending secret must not be given to someone who doesn't know it")
+	}
+	e.s.st.ModifyUser("elif", func(u *store.User, _ []store.User) error { u.InviteExpires = store.Now() + 60; return nil })
+	last := start("")
+	if l := left(); l > 60 {
+		t.Fatalf("the link is extended only once: %d s", l)
+	}
+	r := e.do("POST", "/api/invite/"+tok+"/complete", "", map[string]any{"password": "cok-guclu-sifre-1", "code": totpNow(last.Secret, -10)})
+	if r.Code != 400 || !strings.Contains(r.errMsg(), "dakika geri") {
+		t.Fatalf("slow clock: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("POST", "/api/invite/"+tok+"/complete", "", map[string]any{"password": "cok-guclu-sifre-1", "code": totpNow(last.Secret, 0)}); r.Code != 200 || r.Cookie == "" {
+		t.Fatalf("complete: %d %s", r.Code, r.Body)
 	}
 }
 

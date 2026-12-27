@@ -113,6 +113,22 @@ Paylaşılan veri: yok. Yardım çağrısı ve mesajlar kullanıcının kendi ey
 | connectedDevice | Harici cihaza sürekli veri aktarımı | Keeps Bluetooth LE connections to nearby phones to exchange and relay messages without internet while the screen is off. The user turns it on with a switch and sees an ongoing notification. | Yankı anahtarını aç, ikinci telefonun bağlandığını ve mesajın geldiğini göster |
 | location | Kullanıcının başlattığı konum paylaşımı | When the user calls for help, their position is attached and updated for the people they chose. | "Depreme hazırlık"ta konum açıklamasını ve iznini, sonra "Yardım lazım"a basmayı göster |
 
+**Tam konum izni (ACCESS_FINE_LOCATION):** "Yakındaki cihazlar", "Otomatik konum etiketleme" ve "Diğer" seç. Neden:
+
+> Kokpit is an offline emergency messaging app. Phones exchange messages over Bluetooth when there is no internet or mobile network, for example after an earthquake.
+>
+> 1) Call for help (Other). When the user taps "Yardım lazım" (I need help), or does not answer the loud question after an earthquake and has allowed automatic reporting beforehand, the phone's position is attached to the message for the people the user chose. Rescuers and relatives must find one building, or one side of a collapsed building. The app stops measuring once the accuracy is 15 metres or better. Approximate location covers an area of several square kilometres and would be useless for finding a person.
+>
+> 2) Search map (Automatic geotagging). When the phone of a volunteer hears the Bluetooth distress signal of someone else, it notes where the signal was heard and how strong it was. Combining a few such points shows where to search. Bluetooth reaches only some tens of metres, so approximate location cannot be used here. The points do not contain the volunteer's name or ID, and the feature can be turned off.
+>
+> 3) Nearby devices. On Android 11 and earlier, the system requires ACCESS_FINE_LOCATION for Bluetooth LE scanning, which is how the app finds phones nearby. On Android 12 and later we use BLUETOOTH_SCAN instead.
+>
+> Why the location button is not enough: a person who is trapped or unconscious cannot press a button. The position must be available when the automatic call for help is sent, and it is updated while the call is active. The search map collects points while the volunteer is walking with the screen off.
+>
+> Location is optional. Before the system prompt the app explains what it is used for, and the rest of the app works without it. The app does not request ACCESS_BACKGROUND_LOCATION; it uses a foreground service with a visible notification. No location is sent to the developer, and it is not used for ads or analytics.
+
+**Tacirlik (satıcı) durumu:** uygulama ücretsiz ve gelirsiz olduğu sürece bu uygulama için geçerli değil. Gelir gelirse güncelle.
+
 **Tam ekran bildirim:** temel işlev alarm mı diye sorarsa dürüst cevap ver: çalar saat veya arama uygulaması değil, deprem sonrası yüksek sesli alarm sorusu. Google otomatik izni vermezse uygulama bunu "Depreme hazırlık" ekranında kullanıcıdan ister; başka bir şey bozulmaz.
 
 **Pil kısıtlaması izni** sorulursa: internet olmadan çalıştığı için FCM kullanılamaz; ekran kapalıyken Bluetooth ile mesaj almak ve acil durum uygulamanın temel işlevidir. Reddedilirse izni kaldırıp kullanıcıyı pil ayarlarına yönlendirmek gerekir.

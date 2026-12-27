@@ -159,7 +159,7 @@ class _EmergencySetupScreenState extends State<EmergencySetupScreen>
             _Check(
               ok: state.location,
               text: 'Konum izni',
-              fix: 'Konumun sadece yardım çağrında gider; deprem uzaklığı '
+              fix: 'Yardım çağrında ve arama haritasında kullanılır; deprem uzaklığı '
                   'telefonda hesaplanır, sunucuya konum gitmez',
               onTap: _location,
             ),

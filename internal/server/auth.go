@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -199,6 +200,19 @@ func useTOTP(username, secret, code string) bool {
 	}
 	usedSteps.m[username] = step
 	return true
+}
+
+// newTOTPError yeni kurulan 2FA'da kodun neden tutmadığını söyler. Anahtarı kullanıcı zaten
+// gördüğü için saat farkını bildirmek bir şey sızdırmaz.
+func newTOTPError(secret, code string) string {
+	if d := crypt.TOTPDrift(secret, code); d != 0 {
+		way := "ileri"
+		if d < 0 {
+			way, d = "geri", -d
+		}
+		return fmt.Sprintf("Telefonunun saati yaklaşık %d dakika %s. Telefonun ayarlarından otomatik saati açıp yeni kodu gir.", int(d.Round(time.Minute)/time.Minute), way)
+	}
+	return "Kod hatalı veya az önce kullanıldı. Doğrulama uygulamasında birden çok Kokpit kaydı varsa en son eklediğinin kodunu gir."
 }
 
 // useNewTOTP yeni kurulan (henüz kaydedilmemiş) sırrın kodunu doğrular. Tekrar kullanım

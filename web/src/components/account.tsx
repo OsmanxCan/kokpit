@@ -2,10 +2,11 @@
 // Ayarlar → Güvenlik, Kullanıcılar ve davet sayfası aynı parçaları kullanır.
 import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
-import { Copy, Monitor, Smartphone } from 'lucide-react'
+import { Copy, KeyRound, Monitor, Smartphone } from 'lucide-react'
 import type { SessionT } from '../lib/api'
 import { ago, dateTime } from '../lib/format'
-import { ConfirmButton, Field, Input, Tag, cn, toast } from './ui'
+import { copyText } from './db/common'
+import { ConfirmButton, Field, Input, Tag, cn } from './ui'
 
 export const MIN_PASSWORD = 12
 
@@ -17,15 +18,22 @@ export function QR({ url }: { url: string }) {
 
 // QR + elle girilecek anahtar
 export function TwoFAQR({ secret, url }: { secret: string; url: string }) {
+  // Telefonda kendi ekranındaki QR okutulamaz: anahtar uygulamaya doğrudan gönderilir
+  const phone = window.matchMedia('(pointer: coarse)').matches
   const grouped = secret.match(/.{1,4}/g)?.join(' ')
   return (
     <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
       <QR url={url} />
       <div className="min-w-0 space-y-3 text-sm">
         <p className="text-muted-foreground">Aegis, 2FAS veya Google Authenticator gibi bir uygulamayla QR kodu okut. Uygulama her 30 saniyede yeni bir 6 haneli kod üretir.</p>
+        {phone && (
+          <a href={url} className="flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 font-medium hover:bg-accent">
+            <KeyRound size={16} className="shrink-0" /> Bu telefondaki uygulamaya ekle
+          </a>
+        )}
         <div>
           <div className="mb-1 text-xs text-muted-foreground">QR okunmazsa anahtarı elle gir</div>
-          <button type="button" onClick={() => { navigator.clipboard?.writeText(secret); toast.ok('Anahtar kopyalandı') }}
+          <button type="button" onClick={() => copyText(secret)}
             className="inline-flex items-center gap-2 rounded-md border bg-muted/50 px-2.5 py-1.5 text-left font-mono text-xs break-all hover:bg-accent cursor-pointer">
             {grouped} <Copy size={12} className="shrink-0" />
           </button>

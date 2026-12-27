@@ -111,3 +111,21 @@ func ValidateTOTP(secret, code string) (int64, error) {
 	}
 	return 0, errors.New("kod hatalı")
 }
+
+// TOTPDrift kod başka bir zamana (bir saate kadar) aitse cihaz saatinin farkını, değilse 0 döner.
+// Kodu geçerli saymaz; sadece hatayı açıklamak içindir.
+func TOTPDrift(secret, code string) time.Duration {
+	key, err := b32.DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
+	if err != nil || len(code) != 6 {
+		return 0
+	}
+	now := time.Now().Unix() / 30
+	for d := int64(2); d <= 120; d++ {
+		for _, x := range []int64{-d, d} {
+			if subtle.ConstantTimeCompare([]byte(hotp(key, uint64(now+x))), []byte(code)) == 1 {
+				return time.Duration(x) * 30 * time.Second
+			}
+		}
+	}
+	return 0
+}

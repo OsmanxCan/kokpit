@@ -36,6 +36,15 @@ export function dateTime(unix: number): string {
   return new Date(unix * 1000).toLocaleString('tr-TR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
+// Kalan süre: "10 dakika", "3 saat", "7 gün"
+export function timeLeft(unix: number): string {
+  const m = Math.max(0, Math.round((unix * 1000 - Date.now()) / 60000))
+  if (m < 1) return '1 dakikadan az'
+  if (m < 60) return `${m} dakika`
+  const h = Math.round(m / 60)
+  return h < 36 ? `${h} saat` : `${Math.round(h / 24)} gün`
+}
+
 export function daysLeft(unix: number): number {
   return Math.floor((unix * 1000 - Date.now()) / 86400000)
 }
