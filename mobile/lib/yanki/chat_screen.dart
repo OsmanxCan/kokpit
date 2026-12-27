@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../legal.dart';
 import 'common.dart';
 import 'people_screens.dart';
 import 'yanki_api.dart';
@@ -83,7 +85,15 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_private) {
       unawaited(_push(PersonScreen(api: _api, id: _chat.target)));
     } else if (_chat.kind == ChatKind.group) {
-      unawaited(_push(GroupDetailScreen(api: _api, id: _chat.target)));
+      unawaited(
+        _push(
+          GroupDetailScreen(
+            api: _api,
+            id: _chat.target,
+            events: widget.events,
+          ),
+        ),
+      );
     }
   }
 
@@ -136,11 +146,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   : Icons.lock_outline,
               text: switch (_chat.kind) {
                 ChatKind.open =>
-                  'Açık oda: şifreli değil, yakındaki herkes okuyabilir.',
-                ChatKind.group => 'Şifreli. Sadece grup üyeleri okuyabilir.',
+                  'Açık oda: şifreli değil, yakındaki herkes okuyabilir. '
+                      "Web'de görünmez.",
+                ChatKind.group => "Şifreli, sadece grup üyelerinin telefonunda. Web'de görünmez.",
                 ChatKind.server =>
-                  'Kokpit sohbeti. İnternet yoksa yakındaki telefonlardan gider.',
-                _ => 'Şifreli. Aradaki telefonlar okuyamaz.',
+                  "Kokpit sohbeti, web'de de görünür. İnternet yoksa "
+                      'yakındaki telefonlardan gider.',
+                _ => "Şifreli, sadece ikinizin telefonunda. Web'de görünmez.",
               },
             ),
             if (person?.trust == Trust.request) _requestBar(person!),
@@ -159,6 +171,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         showSender: !_private,
                         showDelivery: _private || _server,
                         server: _server,
+                        onLongPress: () => _messageMenu(_messages[i]),
                         onSender: () => _push(
                           PersonScreen(api: _api, id: _messages[i].senderId),
                         ),
@@ -177,6 +190,55 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
   }
+
+  /// Long press on a message.
+  Future<void> _messageMenu(YankiMessage m) => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheet) {
+          Widget item(
+            IconData icon,
+            String text,
+            Future<void> Function() action,
+          ) =>
+              ListTile(
+                leading: Icon(icon),
+                title: Text(text),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  unawaited(attempt(context, action));
+                },
+              );
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                item(
+                  Icons.copy,
+                  'Kopyala',
+                  () => Clipboard.setData(ClipboardData(text: m.body)),
+                ),
+                if (!m.own && m.senderName.isNotEmpty)
+                  item(
+                    Icons.flag_outlined,
+                    'Bildir',
+                    () => report(
+                      who: '${m.senderName} (${m.senderId})',
+                      message: m.body,
+                    ),
+                  ),
+                // Members of a server are managed there.
+                if (!m.own && !_server)
+                  item(
+                    Icons.block,
+                    'Göndereni engelle',
+                    () => _api.block(m.senderId),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
 
   Widget _requestBar(Person person) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -266,6 +328,7 @@ class _Bubble extends StatelessWidget {
     required this.showDelivery,
     required this.server,
     required this.onSender,
+    required this.onLongPress,
   });
 
   final YankiMessage message;
@@ -273,6 +336,7 @@ class _Bubble extends StatelessWidget {
   final bool showDelivery;
   final bool server;
   final VoidCallback onSender;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -280,41 +344,44 @@ class _Bubble extends StatelessWidget {
     final own = message.own;
     return Align(
       alignment: own ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * 0.8,
-        ),
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: own
-              ? theme.colorScheme.primaryContainer
-              : theme.colorScheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // The server tells us about joins and leaves without a sender.
-            if (showSender && !own && message.senderName.isNotEmpty)
-              InkWell(
-                onTap: server ? null : onSender,
-                child: Text(
-                  message.known || server
-                      ? message.senderName
-                      : '${message.senderName} #${message.shortCode}',
-                  style: theme.textTheme.labelLarge,
+      child: GestureDetector(
+        onLongPress: onLongPress,
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * 0.8,
+          ),
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: own
+                ? theme.colorScheme.primaryContainer
+                : theme.colorScheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // The server tells us about joins and leaves without a sender.
+              if (showSender && !own && message.senderName.isNotEmpty)
+                InkWell(
+                  onTap: server ? null : onSender,
+                  child: Text(
+                    message.known || server
+                        ? message.senderName
+                        : '${message.senderName} #${message.shortCode}',
+                    style: theme.textTheme.labelLarge,
+                  ),
                 ),
+              Text(message.body),
+              const SizedBox(height: 4),
+              Text(
+                own && showDelivery
+                    ? '${message.trip} · ${message.deliveryText(DateTime.now(), server: server)}'
+                    : message.trip,
+                style: theme.textTheme.bodySmall,
               ),
-            Text(message.body),
-            const SizedBox(height: 4),
-            Text(
-              own && showDelivery
-                  ? '${message.trip} · ${message.deliveryText(DateTime.now(), server: server)}'
-                  : message.trip,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

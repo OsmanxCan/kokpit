@@ -14,12 +14,14 @@ class EmergencyApi {
     bool? ready,
     bool? autoReport,
     bool? tellNearby,
+    bool? mapping,
     List<String>? untold,
   }) =>
       _channel.invokeMethod('setEmergency', {
         'ready': ?ready,
         'autoReport': ?autoReport,
         'tellNearby': ?tellNearby,
+        'mapping': ?mapping,
         'untold': ?untold,
       });
 
@@ -81,6 +83,7 @@ class Emergency {
         ready = m['ready']! as bool,
         autoReport = m['autoReport']! as bool,
         tellNearby = m['tellNearby']! as bool,
+        mapping = m['mapping'] as bool? ?? true,
         untold = (m['untold']! as List).cast<String>(),
         location = m['location']! as bool,
         placeAt = _time(m['placeAt']),
@@ -101,6 +104,9 @@ class Emergency {
   final bool ready;
   final bool autoReport;
   final bool tellNearby;
+
+  /// While passing someone who calls for help, tells others where.
+  final bool mapping;
   final List<String> untold;
 
   /// The location permission.

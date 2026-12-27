@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../legal.dart';
 import 'common.dart';
 import 'yanki_api.dart';
 
@@ -132,6 +133,8 @@ class _AccountScreenState extends State<AccountScreen> {
           onPressed: _busy ? null : _signIn,
           child: Text(_busy ? 'Bağlanılıyor…' : 'Bağlan'),
         ),
+        const SizedBox(height: 8),
+        const LegalLine(),
       ];
 
   Widget _field(

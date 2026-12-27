@@ -142,11 +142,12 @@ object Crypto {
 /** The public half of a person: how others check their signature and write to them privately. */
 class PublicIdentity(val sign: ByteArray, val agree: ByteArray) {
     /** 16 bytes, hex. Derived from the keys, so nobody can claim someone else's id. */
-    val id: String = Crypto.sha256(sign, agree).copyOf(16).toHex()
+    val id: String = Crypto.sha256(sign, agree).copyOf(ID).toHex()
     val raw: ByteArray get() = sign + agree
 
     companion object {
         const val SIZE = Crypto.PUBLIC_KEY * 2
+        const val ID = 16
 
         fun parse(raw: ByteArray): PublicIdentity? {
             if (raw.size != SIZE) return null

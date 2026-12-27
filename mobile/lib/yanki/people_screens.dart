@@ -3,15 +3,25 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../legal.dart';
 import 'common.dart';
+import 'qr_view.dart';
+import 'roll_call_screen.dart';
+import 'search_api.dart';
 import 'yanki_api.dart';
 
 /// Contacts, and ways to add new ones.
 class PeopleScreen extends StatefulWidget {
-  const PeopleScreen({super.key, required this.api, required this.myName});
+  const PeopleScreen({
+    super.key,
+    required this.api,
+    required this.myName,
+    this.search,
+  });
 
   final YankiApi api;
   final String myName;
+  final SearchApi? search;
 
   @override
   State<PeopleScreen> createState() => _PeopleScreenState();
@@ -45,6 +55,41 @@ class _PeopleScreenState extends State<PeopleScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _showQr() async {
+    final code = await widget.api.myCode();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(_myName),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            QrView(
+              api: widget.search ?? SearchApi(),
+              text: code,
+              label: 'Seni ekleme karekodu',
+              size: 248,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Karşıdaki kamerasıyla okutsun; Kokpit açılıp seni eklemeyi '
+              'sorar. Kamerası açmazsa çıkan yazıyı kopyalayıp "Kodla ekle"ye '
+              'yapıştırsın.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Kapat'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _addByCode() async {
@@ -94,6 +139,12 @@ class _PeopleScreenState extends State<PeopleScreen> {
                 onTap: _changeName,
               ),
               ListTile(
+                leading: const Icon(Icons.qr_code_2),
+                title: const Text('Karekodumu göster'),
+                subtitle: const Text('Yanındaki biri kamerasıyla seni eklesin'),
+                onTap: _showQr,
+              ),
+              ListTile(
                 leading: const Icon(Icons.copy),
                 title: const Text('Kodumu kopyala'),
                 subtitle:
@@ -103,9 +154,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
               ListTile(
                 leading: const Icon(Icons.person_add_alt),
                 title: const Text('Kodla ekle'),
-                subtitle: const Text(
-                  'Yakındaki birini eklemek için açık odada mesajına dokun',
-                ),
+                subtitle: const Text('Sana gönderilen kodu yapıştır'),
                 onTap: _addByCode,
               ),
               const Divider(),
@@ -238,6 +287,15 @@ class _PersonScreenState extends State<PersonScreen> {
               title: const Text('Sende görünecek adı değiştir'),
               onTap: () => _rename(person),
             ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.flag_outlined),
+              title: const Text('Bildir'),
+              onTap: () => attempt(
+                context,
+                () => report(who: '${person.name} (${person.id})'),
+              ),
+            ),
             if (person.trust == Trust.blocked)
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -344,7 +402,7 @@ class _GroupScreenState extends State<GroupScreen> {
                       padding: EdgeInsets.all(24),
                       child: Text(
                         'Eklenebilecek kişi yok. Önce Kişiler ekranından veya '
-                        'açık odadan kişi ekle.',
+                        'kodla kişi ekle.',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -373,9 +431,15 @@ class _GroupScreenState extends State<GroupScreen> {
 }
 
 class GroupDetailScreen extends StatefulWidget {
-  const GroupDetailScreen({super.key, required this.api, required this.id});
+  const GroupDetailScreen({
+    super.key,
+    required this.api,
+    required this.id,
+    required this.events,
+  });
 
   final YankiApi api;
+  final Stream<String> events;
   final String id;
 
   @override
@@ -415,6 +479,22 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           : SafeArea(
               child: ListView(
                 children: [
+                  ListTile(
+                    leading: const Icon(Icons.apartment),
+                    title: const Text('Yoklama'),
+                    subtitle: const Text(
+                      'Deprem sonrası kimden haber var, kimden yok',
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RollCallScreen(
+                          api: SearchApi(),
+                          events: widget.events,
+                          group: group.id,
+                        ),
+                      ),
+                    ),
+                  ),
                   ListTile(
                     leading: const Icon(Icons.person_add_alt),
                     title: const Text('Üye ekle'),

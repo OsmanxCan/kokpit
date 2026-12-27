@@ -64,6 +64,9 @@ class BleTransport(
         fun isConnectedTo(node: String): Boolean
         fun onNearbyChanged()
 
+        /** Someone nearby signals for help. Comes with every reading. */
+        fun onHelp(node: String, rssi: Int)
+
         /** Something happened on the radio; keep the CPU awake long enough to finish. */
         fun onActivity()
         fun log(text: String)
@@ -306,6 +309,7 @@ class BleTransport(
         // Single readings jump by 10 dBm and more.
         val rssi = if (old != null && t - old.lastSeen < SMOOTH_MS) old.rssi * 0.7 + result.rssi * 0.3 else result.rssi.toDouble()
         candidates[key] = Candidate(result.device, node, rssi, beacon?.help == true, beacon?.battery, old?.firstSeen ?: t, t)
+        if (node != null && beacon.help) events.onHelp(node, rssi.roundToInt())
         if (old == null) {
             events.log("telefon bulundu: ${MeshCore.short(node)} (${result.rssi} dBm)")
             events.onNearbyChanged()

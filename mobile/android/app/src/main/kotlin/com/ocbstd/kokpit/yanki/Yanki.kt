@@ -61,6 +61,8 @@ class Yanki private constructor(private val context: Context) {
                 changed(EMERGENCY)
                 service?.notifyStatus(person, status)
             }
+            override fun onRollCall(person: Person, group: Group, at: Long) = emergency.asked(person, group, at)
+            override fun onSearch() = changed(SEARCH)
             override fun onRing() = emergency.ring()
             override fun onChanged() = changed(CHATS)
         },
@@ -87,7 +89,7 @@ class Yanki private constructor(private val context: Context) {
     var link: ServerLink? = null
         private set
 
-    /** Called on the main thread with [STATUS], [CHATS] or [EMERGENCY]. */
+    /** Called on the main thread with [STATUS], [CHATS], [EMERGENCY] or [SEARCH]. */
     @Volatile
     var listener: ((String) -> Unit)? = null
 
@@ -102,6 +104,14 @@ class Yanki private constructor(private val context: Context) {
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
         set(value) = prefs.edit().putBoolean("enabled", value).apply()
+
+    /**
+     * Whether the user takes part in the open room, which everyone nearby can read. Calls for help
+     * from strangers arrive either way, and packets are always carried on.
+     */
+    var openRoom: Boolean
+        get() = prefs.getBoolean("open_room", false)
+        set(value) = prefs.edit().putBoolean("open_room", value).apply()
 
     var name: String
         get() = prefs.getString("name", "").orEmpty()
@@ -137,6 +147,14 @@ class Yanki private constructor(private val context: Context) {
         val now = System.currentTimeMillis()
         val expired = now - MeshCore.LIFETIME_MS
         db.trim(expired, if (account != null) now - KEEP_UNSENT_MS else expired)
+        db.trimSightings(expired)
+        for (g in db.groups()) {
+            try {
+                chats.repeatHousehold(g.id, now - REPEAT_HOME_MS)
+            } catch (e: ChatException) {
+                log("daire bilgisi yenilenemedi: ${e.message}")
+            }
+        }
     }
 
     // ---- the Kokpit account ------------------------------------------------------------------
@@ -241,6 +259,8 @@ class Yanki private constructor(private val context: Context) {
     fun send(chat: String, body: String): ChatMessage =
         if (chat.startsWith(ServerChat.CHAT)) {
             (server ?: throw ChatException("Bir Kokpit sunucusuna bağlı değilsin")).send(chat, body)
+        } else if (chat == ChatCore.OPEN_ROOM && !openRoom) {
+            throw ChatException("Açık oda kapalı")
         } else {
             chats.send(chat, body)
         }
@@ -263,7 +283,7 @@ class Yanki private constructor(private val context: Context) {
 
     private fun arrived(message: ChatMessage) {
         changed(CHATS)
-        if (message.own) return
+        if (message.own || message.chat == ChatCore.OPEN_ROOM && !openRoom) return
         log("mesaj geldi (${if (message.hops == 0) "sunucudan" else "${message.hops}. telefon"})")
         if (visibleChat != message.chat && !(panelChat && message.chat.startsWith(ServerChat.CHAT))) service?.notifyMessage(message)
     }
@@ -294,10 +314,14 @@ class Yanki private constructor(private val context: Context) {
         const val STATUS = "status"
         const val CHATS = "chats"
         const val EMERGENCY = "emergency"
+        const val SEARCH = "search"
         const val NODE_ID = 8
         private const val MAX_LOG = 400
         private const val IDENTITY = "identity"
         private const val ACCOUNT = "account"
+
+        /** Well before the packet that carries it expires. */
+        private const val REPEAT_HOME_MS = 2L * 24 * 60 * 60 * 1000
 
         /** The server accepts messages up to 30 days old. */
         private const val KEEP_UNSENT_MS = 30L * 24 * 60 * 60 * 1000

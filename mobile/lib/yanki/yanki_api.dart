@@ -6,7 +6,7 @@ class YankiApi {
   static const _channel = MethodChannel('kokpit/yanki');
   static const _events = EventChannel('kokpit/yanki/events');
 
-  /// 'status', 'chats', 'emergency' or 'link'.
+  /// 'status', 'chats', 'emergency', 'search' or 'link'.
   Stream<String> get events =>
       _events.receiveBroadcastStream().map((event) => event as String);
 
@@ -100,6 +100,8 @@ class YankiApi {
       await _channel.invokeMethod<bool>('requestPermissions') ?? false;
 
   Future<void> setName(String name) => _channel.invokeMethod('setName', name);
+  Future<void> setOpenRoom({required bool on}) =>
+      _channel.invokeMethod('setOpenRoom', on);
   Future<void> start() => _channel.invokeMethod('start');
   Future<void> stop() => _channel.invokeMethod('stop');
   Future<void> enableBluetooth() => _channel.invokeMethod('enableBluetooth');
@@ -112,10 +114,12 @@ class YankiApi {
 class YankiStatus {
   YankiStatus.fromMap(Map<String, Object?> m)
       : name = m['name']! as String,
+        openRoom = m['openRoom'] as bool? ?? false,
         running = m['running']! as bool,
         supported = m['supported']! as bool,
         bluetoothOn = m['bluetoothOn']! as bool,
         locationNeeded = m['locationNeeded']! as bool,
+        locationForScan = m['locationForScan'] as bool? ?? false,
         permissions = m['permissions']! as bool,
         batteryIgnored = m['batteryIgnored']! as bool,
         advertising = m['advertising']! as bool,
@@ -131,10 +135,16 @@ class YankiStatus {
         device = m['device']! as String;
 
   final String name;
+
+  /// The user takes part in the room everyone nearby can read.
+  final bool openRoom;
   final bool running;
   final bool supported;
   final bool bluetoothOn;
   final bool locationNeeded;
+
+  /// Before Android 12, Bluetooth asks for the location permission.
+  final bool locationForScan;
   final bool permissions;
   final bool batteryIgnored;
   final bool advertising;

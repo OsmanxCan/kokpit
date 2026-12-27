@@ -20,13 +20,18 @@ import android.view.WindowManager
 import com.ocbstd.kokpit.yanki.ChatCore
 import com.ocbstd.kokpit.yanki.ChatException
 import com.ocbstd.kokpit.yanki.ChatSummary
+import com.ocbstd.kokpit.yanki.Condition
 import com.ocbstd.kokpit.yanki.Content
 import com.ocbstd.kokpit.yanki.EmergencyCore
+import com.ocbstd.kokpit.yanki.Group
 import com.ocbstd.kokpit.yanki.Locator
 import com.ocbstd.kokpit.yanki.MeshCore
 import com.ocbstd.kokpit.yanki.Person
+import com.ocbstd.kokpit.yanki.QrCode
+import com.ocbstd.kokpit.yanki.RosterRow
 import com.ocbstd.kokpit.yanki.ServerApi
 import com.ocbstd.kokpit.yanki.ServerException
+import com.ocbstd.kokpit.yanki.Target
 import com.ocbstd.kokpit.yanki.Trust
 import com.ocbstd.kokpit.yanki.Yanki
 import com.ocbstd.kokpit.yanki.YankiService
@@ -45,6 +50,7 @@ class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
     private var emergencyWanted = false
     private var unlockResult: MethodChannel.Result? = null
+    private var hotspotResult: MethodChannel.Result? = null
 
     /** Page of the panel behind a tapped notification. */
     private var link: String? = null
@@ -71,7 +77,7 @@ class MainActivity : FlutterActivity() {
         // Before the window appears, otherwise the lock screen stays in front of it.
         showOverLock()
         emergencyWanted = savedInstanceState == null && intent.getBooleanExtra(SHOW_EMERGENCY, false)
-        link = if (savedInstanceState == null) intent.getStringExtra(OPEN_LINK) else null
+        link = if (savedInstanceState == null) linkOf(intent) else null
         super.onCreate(savedInstanceState)
     }
 
@@ -82,11 +88,15 @@ class MainActivity : FlutterActivity() {
             emergencyWanted = true
             yanki.changed(Yanki.EMERGENCY)
         }
-        intent.getStringExtra(OPEN_LINK)?.let {
+        linkOf(intent)?.let {
             link = it
             yanki.changed(LINK)
         }
     }
+
+    /** From a notification, or from the QR code of a person. */
+    private fun linkOf(intent: Intent): String? =
+        intent.getStringExtra(OPEN_LINK) ?: intent.data?.takeIf { it.scheme == "kokpit" }?.toString()?.take(400)
 
     /** During an emergency the app is usable without unlocking the phone; the screens show only that then. */
     private fun showOverLock() {
@@ -139,6 +149,12 @@ class MainActivity : FlutterActivity() {
                     yanki.name = name
                     result.success(null)
                 }
+            }
+            "setOpenRoom" -> {
+                yanki.openRoom = call.arguments<Boolean>()!!
+                yanki.changed(Yanki.STATUS)
+                yanki.changed(Yanki.CHATS)
+                result.success(null)
             }
             "requestPermissions" -> askPermissions(result)
             "start" -> {
@@ -258,6 +274,7 @@ class MainActivity : FlutterActivity() {
                 call.argument<Boolean>("ready")?.let { e.ready = it }
                 call.argument<Boolean>("autoReport")?.let { e.autoReport = it }
                 call.argument<Boolean>("tellNearby")?.let { e.tellNearby = it }
+                call.argument<Boolean>("mapping")?.let { e.mapping = it }
                 call.argument<List<String>>("untold")?.let { e.untold = it.toSet() }
                 e.tick()
                 yanki.changed(Yanki.EMERGENCY)
@@ -278,6 +295,40 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "ring" -> query(result) { yanki.chats.ring(call.arguments<String>()!!) }
+            "searchMap" -> query(result, ::searchMap)
+            "rollCalls" -> query(result) {
+                yanki.db.groups().map { g ->
+                    val rows = roster(g)
+                    mapOf(
+                        "id" to g.id, "title" to g.title, "members" to rows.size,
+                        "ok" to rows.count { it.state == RosterRow.State.OK }, "help" to rows.count { it.state == RosterRow.State.HELP },
+                        "ready" to (yanki.db.household(g.id, yanki.myId) != null),
+                    )
+                }
+            }
+            "rollCall" -> query(result) { yanki.db.group(call.arguments<String>()!!)?.let(::rollCall) }
+            "setHousehold" -> query(result) {
+                yanki.chats.setHousehold(
+                    call.argument<String>("group")!!, call.argument<String>("flat")!!, call.argument<Int>("people")!!,
+                    call.argument<String>("note")!!,
+                )
+            }
+            "startRollCall" -> query(result) { yanki.chats.startRollCall(call.arguments<String>()!!) }
+            "mark" -> query(result) {
+                yanki.chats.mark(call.argument<String>("group")!!, call.argument<String>("person")!!, call.argument<Boolean>("fine")!!)
+            }
+            "qr" -> query(result) {
+                QrCode.encode(call.arguments<String>()!!).map { row -> row.joinToString("") { if (it) "1" else "0" } }
+            }
+            "shareApp" -> {
+                if (ShareApp.apk(this) == null) result.error("share", Hotspot.SPLIT, null) else open(result, ShareApp.intent(this))
+            }
+            "startHotspot" -> startHotspot(result)
+            "stopHotspot" -> {
+                Hotspot.stop()
+                result.success(null)
+            }
+            "hotspot" -> result.success(mapOf("open" to Hotspot.open, "finished" to Hotspot.finished))
             "requestLocation" -> ask(
                 result, REQUEST_LOCATION,
                 listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
@@ -288,6 +339,22 @@ class MainActivity : FlutterActivity() {
                 } else {
                     result.success(null)
                 }
+            "openUrl" -> {
+                val url = call.arguments<String>()!!
+                if (url.startsWith("https://")) open(result, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                else result.error("open", "Adres geçersiz", null)
+            }
+            "mail" -> open(
+                result,
+                Intent(
+                    Intent.ACTION_SENDTO,
+                    // In the address, not as extras: some mail apps ignore those.
+                    Uri.parse(
+                        "mailto:${call.argument<String>("to")}?subject=${Uri.encode(call.argument<String>("subject"))}" +
+                            "&body=${Uri.encode(call.argument<String>("body"))}",
+                    ),
+                ),
+            )
             "dial" -> open(result, Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "112", null)))
             "openMap" -> {
                 val at = "${call.argument<Double>("latitude")},${call.argument<Double>("longitude")}"
@@ -350,10 +417,12 @@ class MainActivity : FlutterActivity() {
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         return mapOf(
             "name" to yanki.name,
+            "openRoom" to yanki.openRoom,
             "running" to (yanki.service != null),
             "supported" to (adapter != null),
             "bluetoothOn" to (adapter?.isEnabled == true),
             "locationNeeded" to locationNeeded(),
+            "locationForScan" to (Build.VERSION.SDK_INT < 31 && !Locator.allowed(this)),
             "permissions" to YankiService.missingPermissions(this).isEmpty(),
             "batteryIgnored" to power.isIgnoringBatteryOptimizations(packageName),
             "advertising" to (s?.advertising ?: false),
@@ -411,7 +480,8 @@ class MainActivity : FlutterActivity() {
 
     private fun chats(): List<Map<String, Any?>> {
         val db = yanki.db
-        val list = mutableListOf(chat(db.summary(ChatCore.OPEN_ROOM), "Açık oda", "open"))
+        val list = mutableListOf<Map<String, Any?>>()
+        if (yanki.openRoom) list += chat(db.summary(ChatCore.OPEN_ROOM), "Açık oda", "open")
         db.serverChats().mapTo(list) { chat(db.summary(it.chat), it.title, "server") }
         db.groups().mapTo(list) { chat(db.summary("g:${it.id}"), it.title, "group") }
         for (p in db.people()) {
@@ -476,6 +546,7 @@ class MainActivity : FlutterActivity() {
             "ready" to e.ready,
             "autoReport" to e.autoReport,
             "tellNearby" to e.tellNearby,
+            "mapping" to e.mapping,
             "untold" to e.untold.toList(),
             "location" to e.locator.allowed,
             "placeAt" to e.locator.last?.at,
@@ -488,10 +559,72 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    /** Everything known about where people may be, for the search map. */
+    private fun searchMap(): Map<String, Any?> {
+        val since = System.currentTimeMillis() - MeshCore.LIFETIME_MS
+        val here = yanki.emergency.locator.current ?: yanki.emergency.locator.last
+        yanki.emergency.locator.seek()
+        val sightings = yanki.db.sightings(since)
+        val owners = yanki.db.statuses(since).associateBy { it.status.beacon }
+        return mapOf(
+            "latitude" to here?.latitude, "longitude" to here?.longitude, "accuracyM" to here?.accuracyM, "at" to here?.at,
+            "targets" to Target.estimate(sightings).map { t ->
+                val owner = owners[t.beacon]
+                mapOf(
+                    "beacon" to t.beacon, "latitude" to t.latitude, "longitude" to t.longitude, "radiusM" to t.radiusM,
+                    "count" to t.count, "lastAt" to t.lastAt,
+                    "name" to owner?.let { yanki.db.person(it.personId)?.shownName ?: it.status.name },
+                    // They have said since that they are fine.
+                    "solved" to (owner != null && owner.status.condition == Condition.OK && owner.at > t.lastAt),
+                )
+            },
+            "sightings" to sightings.take(300).map {
+                mapOf("latitude" to it.place.latitude, "longitude" to it.place.longitude, "rssi" to it.rssi)
+            },
+        )
+    }
+
+    private fun roster(g: Group) = RosterRow.build(
+        g.members, yanki.db.households(g.id), g.members.mapNotNull(yanki.db::status), yanki.db.marks(g.id), yanki.db.rollCall(g.id),
+        System.currentTimeMillis(),
+    )
+
+    private fun rollCall(g: Group): Map<String, Any?> {
+        fun name(id: String) = if (id == yanki.myId) "Sen" else yanki.db.person(id)?.shownName ?: "?"
+        val call = yanki.db.rollCall(g.id)
+        return mapOf(
+            "title" to g.title, "calledAt" to call?.at, "calledBy" to call?.let { name(it.byId) },
+            "rows" to roster(g).map {
+                mapOf(
+                    "id" to it.personId, "name" to name(it.personId), "me" to (it.personId == yanki.myId),
+                    "state" to it.state.name.lowercase(Locale.ROOT).replace("_", ""), "at" to it.at, "by" to it.byId?.let(::name), "said" to it.note,
+                    "flat" to it.household?.flat, "people" to it.household?.people, "note" to it.household?.note,
+                )
+            },
+        )
+    }
+
+    private fun startHotspot(result: MethodChannel.Result) {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            hotspotResult?.error("share", "Yeniden dene", null)
+            hotspotResult = result
+            requestPermissions(arrayOf(permission), REQUEST_HOTSPOT)
+            return
+        }
+        Hotspot.start(this) { offer, problem ->
+            if (offer == null) {
+                result.error("share", problem, null)
+            } else {
+                result.success(mapOf("ssid" to offer.ssid, "password" to offer.password, "url" to offer.url, "join" to Hotspot.joinCode(offer)))
+            }
+        }
+    }
+
     private fun statuses(): List<Map<String, Any?>> {
         val here = yanki.emergency.locator.last
         val signals = yanki.service?.snapshot?.nearby.orEmpty().associateBy { it.node }
-        return yanki.db.statuses(System.currentTimeMillis() - MeshCore.LIFETIME_MS).map { s ->
+        return yanki.db.statuses(System.currentTimeMillis() - MeshCore.LIFETIME_MS).filter { it.personId != yanki.myId }.map { s ->
             val person = yanki.db.person(s.personId)
             val place = s.status.place
             mapOf(
@@ -534,6 +667,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_HOTSPOT) {
+            val waiting = hotspotResult ?: return
+            hotspotResult = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startHotspot(waiting)
+            else waiting.error("share", "İzin verilmedi. Paylaş düğmesi izin istemez.", null)
+            return
+        }
         permissionResult?.success(
             when (requestCode) {
                 REQUEST_PERMISSIONS -> YankiService.missingPermissions(this).isEmpty()
@@ -553,6 +693,7 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_PERMISSIONS = 100
         private const val REQUEST_LOCATION = 101
         private const val REQUEST_UNLOCK = 102
+        private const val REQUEST_HOTSPOT = 103
         private const val LINK = "link"
 
         /** Intent extra: a page of the panel. */

@@ -47,6 +47,17 @@ interface ChatStore {
     /** Keeps only the newest status of each person. Returns false when a newer one is known. */
     fun save(status: PersonStatus): Boolean
 
+    /** [id]: of its packet, so that it counts once. */
+    fun save(id: String, sighting: Sighting)
+
+    // Of these, too, only the newest counts.
+    fun save(household: Household)
+    fun household(groupId: String, personId: String): Household?
+    fun save(mark: Mark)
+
+    /** Returns false when a newer one is known. */
+    fun save(call: RollCall): Boolean
+
     fun person(id: String): Person?
     fun save(person: Person)
     fun group(id: String): Group?
@@ -87,6 +98,12 @@ class ChatCore(
         /** Someone reported how they are. */
         fun onStatus(person: Person, status: Status)
 
+        /** Someone asks the whole group how they are. */
+        fun onRollCall(person: Person, group: Group, at: Long)
+
+        /** A place where a call for help was heard, or something about a roll call. */
+        fun onSearch()
+
         /** A searcher asks this phone to make a sound. */
         fun onRing()
 
@@ -99,8 +116,9 @@ class ChatCore(
         if (packet.kind != Packet.OPEN) return true
         val opened = Sealer.openOpen(packet) ?: return false
         // Chatter must not travel with the priority of a call for help.
-        return packet.priority == Packet.CHAT ||
-            (Content.decode(opened.content) as? Content.Report)?.status?.priority == packet.priority
+        val content = Content.decode(opened.content)
+        if (content is Content.Seen) return packet.priority == Packet.SAFE
+        return packet.priority == Packet.CHAT || (content as? Content.Report)?.status?.priority == packet.priority
     }
 
     fun handle(packet: Packet) {
@@ -121,6 +139,10 @@ class ChatCore(
         when (val content = Content.decode(opened.content)) {
             is Content.Text -> receive(packet, OPEN_ROOM, meet(opened.sender, content.name) ?: return, content.body)
             is Content.Report -> reported(packet, OPEN_ROOM, meet(opened.sender, content.status.name) ?: return, content.status)
+            is Content.Seen -> {
+                store.save(packet.id.hex, Sighting(content.beacon, content.place, content.rssi, packet.createdAt))
+                listener.onSearch()
+            }
             else -> Unit
         }
     }
@@ -131,6 +153,23 @@ class ChatCore(
         when (val content = Content.decode(opened.content)) {
             is Content.Text -> receive(packet, chat, meet(opened.sender, content.name) ?: return, content.body)
             is Content.Report -> reported(packet, chat, meet(opened.sender, content.status.name) ?: return, content.status)
+            is Content.Home -> {
+                val person = meet(opened.sender, content.name) ?: return
+                store.save(Household(group.id, person.id, content.flat, content.people, content.note, packet.createdAt))
+                listener.onSearch()
+            }
+            is Content.Ask -> {
+                val person = meet(opened.sender, content.name) ?: return
+                if (store.save(RollCall(group.id, person.id, packet.createdAt))) listener.onRollCall(person, group, packet.createdAt)
+                listener.onSearch()
+            }
+            is Content.About -> {
+                val person = meet(opened.sender, content.name) ?: return
+                if (content.personId in group.members) {
+                    store.save(Mark(group.id, content.personId, content.fine, person.id, packet.createdAt))
+                    listener.onSearch()
+                }
+            }
             else -> Unit
         }
     }
@@ -155,7 +194,7 @@ class ChatCore(
             }
             is Content.Invite -> invited(opened.sender, content)
             // Only the server relays, and only into its own conversations, see [ServerCore].
-            is Content.Relayed, null -> Unit
+            is Content.Relayed, is Content.Seen, is Content.Home, is Content.Ask, is Content.About, null -> Unit
         }
     }
 
@@ -212,6 +251,8 @@ class ChatCore(
         val members = (known?.members.orEmpty() + ids).distinct().take(Content.MAX_MEMBERS)
         if (members == known?.members) return
         store.save(Group(invite.groupId, invite.key, known?.title ?: invite.title, members))
+        // Who joins now can't have heard where we live.
+        if (known != null) repeatHousehold(invite.groupId)
         // Messages may arrive before the invitation that makes them readable.
         storedGroupPackets().sortedBy { it.createdAt }.forEach(::handle)
         listener.onChanged()
@@ -254,6 +295,8 @@ class ChatCore(
      */
     fun report(status: Status, chats: List<String>, open: Boolean) {
         val raw = Content.Report(status).encode()
+        // Our own line in the roll calls.
+        store.save(PersonStatus(me.public.id, status, now(), open = false))
         val p = status.priority
         if (open) publish(Sealer.open(me, newId(), now(), p, raw))
         for (chat in chats) {
@@ -268,6 +311,56 @@ class ChatCore(
             publish(packet)
         }
         listener.onChanged()
+    }
+
+    /** Tells everyone, without our name or key, where a call for help was heard. */
+    fun sighted(s: Sighting) {
+        val content = Content.Seen(s.beacon, s.place, s.rssi).encode()
+        val packet = Sealer.open(Identity.create(), newId(), s.at, Packet.SAFE, content)
+        store.save(packet.id.hex, s)
+        publish(packet)
+        listener.onSearch()
+    }
+
+    // ---- roll calls --------------------------------------------------------------------------
+
+    /** Tells the group where we live and how many we are. */
+    fun setHousehold(groupId: String, flat: String, people: Int, note: String) {
+        val group = store.group(groupId) ?: throw ChatException("Grup bulunamadı")
+        if (!Content.validName(flat.trim())) throw ChatException("Daire bilgisi boş veya çok uzun")
+        if (note.trim().toByteArray().size > Content.MAX_NOTE) throw ChatException("Not çok uzun")
+        val home = Content.Home(name(), flat.trim(), people, note.trim())
+        store.save(Household(groupId, me.public.id, home.flat, people, home.note, now()))
+        toGroup(group, home, Packet.CHAT)
+    }
+
+    /**
+     * Sends our household again: packets live only for days, and a member who was away that long
+     * or joined later would never see it.
+     */
+    fun repeatHousehold(groupId: String, olderThan: Long = Long.MAX_VALUE) {
+        val h = store.household(groupId, me.public.id) ?: return
+        if (h.at < olderThan && Content.validName(myName())) setHousehold(groupId, h.flat, h.people, h.note)
+    }
+
+    /** Asks every member how they are. */
+    fun startRollCall(groupId: String) {
+        val group = store.group(groupId) ?: throw ChatException("Grup bulunamadı")
+        store.save(RollCall(groupId, me.public.id, now()))
+        toGroup(group, Content.Ask(name()), Packet.SAFE)
+    }
+
+    /** Tells the group about a member whose phone is silent. */
+    fun mark(groupId: String, personId: String, fine: Boolean) {
+        val group = store.group(groupId) ?: throw ChatException("Grup bulunamadı")
+        if (personId !in group.members) throw ChatException("Kişi bu grupta değil")
+        store.save(Mark(groupId, personId, fine, me.public.id, now()))
+        toGroup(group, Content.About(name(), personId, fine), Packet.SAFE)
+    }
+
+    private fun toGroup(group: Group, content: Content, priority: Byte) {
+        publish(Sealer.group(me, group.id, group.key, newId(), now(), priority, content.encode()))
+        listener.onSearch()
     }
 
     /** Asks the phone of someone who needs help to make a sound. */
@@ -339,6 +432,7 @@ class ChatCore(
         }
         val invite = Content.Invite(bigger.id, bigger.key, bigger.title, members)
         members.filter { it.identity.id != me.public.id }.forEach { direct(it.identity, invite) }
+        repeatHousehold(bigger.id)
         listener.onChanged()
     }
 

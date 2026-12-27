@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../legal.dart';
 import 'account_screen.dart';
 import 'chat_screen.dart';
 import 'common.dart';
@@ -10,6 +11,8 @@ import 'diagnostics_screen.dart';
 import 'emergency_api.dart';
 import 'emergency_screen.dart';
 import 'people_screens.dart';
+import 'search_api.dart';
+import 'share_app_screen.dart';
 import 'yanki_api.dart';
 
 /// All conversations, and the switch that turns the mesh on.
@@ -20,6 +23,7 @@ class YankiScreen extends StatefulWidget {
     this.emergency,
     this.events,
     this.onLocked,
+    this.onServerChats,
   });
 
   final YankiApi? api;
@@ -30,6 +34,9 @@ class YankiScreen extends StatefulWidget {
 
   /// Whether only the emergency may be visible, over the lock screen.
   final ValueChanged<bool>? onLocked;
+
+  /// Opens the server's own chat, where new conversations are started.
+  final VoidCallback? onServerChats;
 
   @override
   State<YankiScreen> createState() => _YankiScreenState();
@@ -136,6 +143,19 @@ class _YankiScreenState extends State<YankiScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _setOpenRoom({required bool on}) async {
+    if (on) {
+      final accepted = await confirm(
+        context,
+        title: 'Açık oda kuralları',
+        text: rules,
+        button: 'Kabul ediyorum',
+      );
+      if (!accepted || !mounted) return;
+    }
+    await attempt(context, () => _api.setOpenRoom(on: on));
+  }
+
   Future<void> _loadStatus() async {
     final status = await _api.status();
     if (mounted) setState(() => _status = status);
@@ -154,6 +174,9 @@ class _YankiScreenState extends State<YankiScreen> with WidgetsBindingObserver {
 
   Future<void> _toggle(bool on) async {
     if (_busy) return;
+    if (on && (_status?.locationForScan ?? false)) {
+      if (!await explainLocation(context, forScan: true) || !mounted) return;
+    }
     setState(() => _busy = true);
     await attempt(context, () async {
       if (!on) {
@@ -225,14 +248,9 @@ class _YankiScreenState extends State<YankiScreen> with WidgetsBindingObserver {
           const SizedBox(width: 12),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        icon: const Icon(Icons.group_add_outlined),
-        label: const Text('Yeni grup'),
-        onPressed: () => _open(GroupScreen(api: _api)),
-      ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.only(bottom: 96),
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
             _StatusCard(
               status: status,
@@ -272,22 +290,103 @@ class _YankiScreenState extends State<YankiScreen> with WidgetsBindingObserver {
               onTap: () => _open(AccountScreen(api: _api)),
             ),
             const Divider(height: 8),
+            if (status.account != null) ...[
+              _Section(
+                title: 'Kokpit sohbetleri',
+                text: "Web'de de görünür",
+                button: 'Yeni sohbet',
+                onPressed: widget.onServerChats,
+              ),
+              for (final chat in _chats)
+                if (chat.kind == ChatKind.server)
+                  _ChatTile(chat: chat, onTap: () => _openChat(chat)),
+              if (!_chats.any((c) => c.kind == ChatKind.server))
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: Text(
+                    "Henüz yok. Yeni sohbet'e dokunup birini seç; sohbet "
+                    'birkaç saniye içinde burada da belirir.',
+                  ),
+                ),
+              const Divider(height: 8),
+            ],
+            _Section(
+              title: 'Sadece telefonlarda',
+              text: status.account == null
+                  ? 'İnternet ve sunucu gerekmez, şifreli'
+                  : "Sunucuya gitmez, web'de görünmez, şifreli",
+              button: 'Yeni grup',
+              onPressed: () => _open(GroupScreen(api: _api)),
+            ),
             for (final chat in _chats)
-              _ChatTile(chat: chat, onTap: () => _openChat(chat)),
-            if (_chats.length <= 1)
+              if (chat.kind != ChatKind.server)
+                _ChatTile(chat: chat, onTap: () => _openChat(chat)),
+            if (!_chats.any(
+              (c) => c.kind != ChatKind.server && c.kind != ChatKind.open,
+            ))
               const Padding(
-                padding: EdgeInsets.all(24),
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: Text(
-                  'Özel konuşmak için önce kişi ekle: açık odada birinin '
-                  'mesajına dokun veya Kişiler ekranından kodunu paylaş.',
-                  textAlign: TextAlign.center,
+                  'Özel konuşmak için sağ üstteki Kişiler ekranından kodunu '
+                  'paylaş veya karşıdakinin kodunu gir.',
                 ),
               ),
+            ListTile(
+              leading: const Icon(Icons.install_mobile),
+              title: const Text('Uygulamayı yakındakine ver'),
+              subtitle: const Text('İnternet olmadan, telefondan telefona'),
+              onTap: () => _open(ShareAppScreen(api: SearchApi())),
+            ),
+            SwitchListTile(
+              title: const Text('Açık oda'),
+              subtitle: const Text(
+                'Çevredeki Kokpit Mobil kullanan herkesle, şifresiz konuş. '
+                'Tanımadıkların da okur. Kapalıyken de yardım çağrıları '
+                'duyulur.',
+              ),
+              value: status.openRoom,
+              onChanged: (on) => _setOpenRoom(on: on),
+            ),
+            const SizedBox(height: 16),
+            const LegalLinks(),
           ],
         ),
       ),
     );
   }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.title,
+    required this.text,
+    required this.button,
+    required this.onPressed,
+  });
+
+  final String title;
+  final String text;
+  final String button;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: Theme.of(context).textTheme.titleMedium),
+                  Text(text, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+            TextButton(onPressed: onPressed, child: Text(button)),
+          ],
+        ),
+      );
 }
 
 class _ChatTile extends StatelessWidget {
@@ -303,7 +402,7 @@ class _ChatTile extends StatelessWidget {
       ChatKind.request => last ?? 'Seninle konuşmak istiyor',
       ChatKind.open when last == null => 'Yakındaki herkes okuyabilir',
       _ when last == null => 'Henüz mesaj yok',
-      _ => chat.lastOwn ? 'Sen: $last' : last!,
+      _ => chat.lastOwn ? 'Sen: $last' : last,
     };
     final at = chat.lastAt;
     return ListTile(
@@ -478,6 +577,8 @@ class _NameScreenState extends State<_NameScreen> {
                   label: const Text('Kokpit sunucum var'),
                   onPressed: widget.onServer,
                 ),
+                const SizedBox(height: 16),
+                const LegalLine(),
               ],
             ),
           ),

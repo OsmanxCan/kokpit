@@ -6,6 +6,9 @@ import 'common.dart';
 import 'emergency_api.dart';
 import 'emergency_setup_screen.dart';
 import 'finder_screen.dart';
+import 'roll_call_screen.dart';
+import 'search_api.dart';
+import 'search_map_screen.dart';
 import 'yanki_api.dart';
 
 /// "I'm fine" and "I need help", the question after an earthquake, and how the
@@ -17,11 +20,14 @@ class EmergencyScreen extends StatefulWidget {
     required this.emergency,
     required this.events,
     this.locked = false,
+    this.search,
   });
 
   final YankiApi api;
   final EmergencyApi emergency;
   final Stream<String> events;
+
+  final SearchApi? search;
 
   /// Shown over the lock screen: only what belongs to the emergency.
   final bool locked;
@@ -35,6 +41,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   Timer? _clock;
   Emergency? _state;
   List<PersonReport> _reports = const [];
+  late final SearchApi _search = widget.search ?? SearchApi();
 
   @override
   void initState() {
@@ -174,6 +181,27 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                     label: const Text('Çevreyi tara'),
                     onPressed: () =>
                         _open(FinderScreen(emergency: widget.emergency)),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.travel_explore),
+                    label: const Text('Arama haritası'),
+                    onPressed: () => _open(
+                      SearchMapScreen(
+                        api: _search,
+                        emergency: widget.emergency,
+                      ),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.apartment),
+                    label: const Text('Bina yoklaması'),
+                    onPressed: () => _open(
+                      RollCallsScreen(
+                        yanki: widget.api,
+                        api: _search,
+                        events: widget.events,
+                      ),
+                    ),
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.school_outlined),

@@ -1,6 +1,6 @@
 # Kokpit Mobil
 
-Kokpit'in telefon uygulaması. Şu an **A, B, C, D ve E aşamaları**: Bluetooth ile internetsiz mesajlaşma (Yankı), Kokpit sunucusuyla eşitleme, acil durum, çalışma alanı ve yönetici ekranları. Yol haritası [PLAN.md](../PLAN.md) içinde, "2.0".
+Kokpit'in telefon uygulaması. Şu an **A, B, C, D, E ve F aşamaları**: Bluetooth ile internetsiz mesajlaşma (Yankı), Kokpit sunucusuyla eşitleme, acil durum, çalışma alanı ve yönetici ekranları, arama haritası, bina yoklaması ve uygulamayı internetsiz verme. Yol haritası [PLAN.md](../PLAN.md) içinde, "2.0".
 
 > Deneme sürümü. Özel sohbetler ve gruplar uçtan uca şifrelidir, **açık oda şifreli değildir**. Gerçek telefonlarda yeterince denenmedi ve bağımsız güvenlik incelemesinden geçmedi; gerçek acil durumda tek başına güvenme. Deprem erken uyarısı değildir ve 112'nin yerini tutmaz.
 
@@ -12,7 +12,7 @@ Flutter 3.38 veya üstü gerekir.
 cd mobile
 flutter pub get
 flutter run --release          # USB ile bağlı telefona kurar
-flutter build apk --release    # paylaşılacak APK: build/app/outputs/flutter-apk/app-release.apk
+flutter build apk --release    # kendi telefonun için: build/app/outputs/flutter-apk/app-release.apk
 ```
 
 Emülatörde Bluetooth olmadığı için gerçek telefon gerekir.
@@ -40,6 +40,10 @@ cd android && ./gradlew :app:testDebugUnitTest   # ağ çekirdeğinin testleri
 | `android/.../yanki/ServerCore.kt`, `ServerApi.kt`, `ServerLink.kt` | Kokpit hesabı: sohbetler, eşitleme, köprü |
 | `android/.../yanki/Emergency.kt` | Acil durum kuralları, sarsıntı ve vuruş tanıma. Android'den bağımsız, testli |
 | `android/.../yanki/EmergencyControl.kt`, `Device.kt` | Acil durumun telefona bağlanması: sensör, konum, ses, yardım işareti |
+| `android/.../yanki/Search.kt`, `QrCode.kt`, `FileServer.kt` | Arama haritasının hesabı, yoklama listesi, karekod, dosya sunucusu. Android'den bağımsız, testli |
+| `android/.../ShareApp.kt` | Uygulamayı paylaşma ve Wi-Fi ağı |
+| `YAYIN.md`, `imza-olustur.sh`, `magaza/` | Google Play'de yayınlama: adımlar, form cevapları, imza anahtarı, görseller |
+| `GIZLILIK.md`, `KULLANIM.md` | Gizlilik metni ve kullanım koşulları; uygulama buraya bağlantı verir |
 | `PROTOKOL.md` | Telefonlar arası veri biçimi (iPhone sürümü de buna uyacak) |
 
 ## Mesaj gelmiyorsa

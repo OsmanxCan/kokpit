@@ -155,6 +155,7 @@ class YankiService : Service() {
             override fun closed(linkId: String) = mesh.closed(linkId)
             override fun isConnectedTo(node: String) = mesh.isConnectedTo(node)
             override fun onNearbyChanged() = refresh()
+            override fun onHelp(node: String, rssi: Int) = yanki.emergency.heard(node, rssi)
             override fun onActivity() = this@YankiService.onActivity()
             override fun log(text: String) = yanki.log(text)
         })
@@ -329,6 +330,16 @@ class YankiService : Service() {
 
     private val told = HashMap<String, Pair<Condition, Long>>()
 
+    /** A neighbour or relative asks the whole group. Can be answered from the notification. */
+    fun notifyRollCall(person: Person, group: Group) {
+        val n = builder(CHANNEL_HELP, emergency = true).setContentTitle("${group.title}: iyi misin?")
+            .setContentText("${person.shownName} yoklama başlattı").setAutoCancel(true)
+            .addAction(answer("İyiyim", AnswerReceiver.FINE_NOW, 6)).addAction(answer("Yardım lazım", AnswerReceiver.HELP_NOW, 7))
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 26) n.setPriority(Notification.PRIORITY_MAX).setDefaults(Notification.DEFAULT_ALL)
+        notificationManager().notify(NOTIFICATION_ROLL_CALL, n.build())
+    }
+
     /** "Are you all right?", over the lock screen. */
     fun showQuestion(reason: String, drill: Boolean) {
         val open = openApp(emergency = true)
@@ -414,6 +425,7 @@ class YankiService : Service() {
         private const val CHANNEL_NOTICES = "kokpit_bildirim"
         private const val CHANNEL_ALERTS = "kokpit_uyari"
         private const val NOTIFICATION_NOTICE = 6
+        const val NOTIFICATION_ROLL_CALL = 7
         private const val NOTIFICATION_QUESTION = 3
         private const val NOTIFICATION_STATUS = 4
         private const val NOTIFICATION_SUGGEST = 5
@@ -456,9 +468,14 @@ class AnswerReceiver : BroadcastReceiver() {
         val yanki = Yanki.get(context)
         val result = goAsync()
         yanki.handler.post {
-            if (yanki.emergency.view.active) {
-                if (intent.action == HELP) yanki.emergency.help(0, "") else yanki.emergency.fine(0, "")
+            when (intent.action) {
+                HELP -> if (yanki.emergency.view.active) yanki.emergency.help(0, "")
+                FINE -> if (yanki.emergency.view.active) yanki.emergency.fine(0, "")
+                // The answer to a roll call; no emergency is running then.
+                HELP_NOW -> yanki.emergency.help(0, "")
+                FINE_NOW -> yanki.emergency.fine(0, "")
             }
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(YankiService.NOTIFICATION_ROLL_CALL)
             result.finish()
         }
     }
@@ -466,6 +483,8 @@ class AnswerReceiver : BroadcastReceiver() {
     companion object {
         const val FINE = "com.ocbstd.kokpit.FINE"
         const val HELP = "com.ocbstd.kokpit.HELP"
+        const val FINE_NOW = "com.ocbstd.kokpit.FINE_NOW"
+        const val HELP_NOW = "com.ocbstd.kokpit.HELP_NOW"
     }
 }
 

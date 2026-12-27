@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../legal.dart';
 import 'common.dart';
 import 'emergency_api.dart';
 import 'yanki_api.dart';
@@ -67,6 +68,7 @@ class _EmergencySetupScreenState extends State<EmergencySetupScreen>
   }
 
   Future<void> _location() async {
+    if (!await explainLocation(context) || !mounted) return;
     if (await widget.emergency.requestLocation()) {
       await _load();
     } else if (mounted) {
@@ -130,6 +132,19 @@ class _EmergencySetupScreenState extends State<EmergencySetupScreen>
               value: state.tellNearby,
               onChanged: (on) =>
                   _do(() => widget.emergency.set(tellNearby: on)),
+            ),
+            SwitchListTile(
+              title: const Text('Arama haritasına yardım et'),
+              subtitle: const Text(
+                'Yardım işareti veren bir telefonun yanından geçersen '
+                'telefonun, işareti duyduğu yeri çevredekilere adsız olarak '
+                'bildirir. Arayanlar böylece nereye bakacağını bilir. '
+                'Yakında yardım isteyen yoksa hiçbir şey gönderilmez.',
+              ),
+              value: state.ready && state.mapping,
+              onChanged: state.ready
+                  ? (on) => _do(() => widget.emergency.set(mapping: on))
+                  : null,
             ),
             const Divider(),
             Padding(

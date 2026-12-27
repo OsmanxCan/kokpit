@@ -82,6 +82,10 @@ class Locator(
 
     val allowed get() = allowed(context)
 
+    /** The newest reading of this run, also a rough one. For someone who walks, [last] may be behind. */
+    var current: Place? = null
+        private set
+
     /** Takes what other apps already found out; costs no power. [insist]: also measure now and then. */
     fun refresh(insist: Boolean) {
         val now = SystemClock.elapsedRealtime()
@@ -141,6 +145,13 @@ class Locator(
 
     private fun take(l: Location) {
         val accuracy = if (l.hasAccuracy()) l.accuracy.roundToInt().coerceIn(1, 60_000) else 1000
+        if (l.time > (current?.at ?: 0)) {
+            current = try {
+                Place(l.latitude, l.longitude, accuracy, l.time)
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+        }
         val old = last
         // A rough new position does not replace a good one from a moment ago.
         if (old != null && (l.time <= old.at || accuracy > old.accuracyM && l.time - old.at < FRESH_MS)) return

@@ -57,6 +57,10 @@ class _FakeApi extends YankiApi {
   final opened = <String?>[];
   final accepted = <String>[];
   String? signedIn;
+  bool room = false;
+
+  @override
+  Future<void> setOpenRoom({required bool on}) async => room = on;
 
   @override
   Future<void> signIn({
@@ -74,7 +78,7 @@ class _FakeApi extends YankiApi {
   @override
   Future<List<Chat>> chats() async => [
         Chat.fromMap(_chat('u:beef0011', 'Mehmet', 'request')),
-        Chat.fromMap(_chat('open', 'Açık oda', 'open')),
+        if (room) Chat.fromMap(_chat('open', 'Açık oda', 'open')),
       ];
   @override
   Future<List<YankiMessage>> messages(String chat) async => [_message()];
@@ -257,13 +261,32 @@ void main() {
     expect(done.deliveryText(at, server: true), 'sunucuda');
   });
 
-  testWidgets('opens the open room and sends', (tester) async {
+  testWidgets('the open room needs its rules accepted', (tester) async {
     final api = _FakeApi();
+    await tester.pumpWidget(
+      MaterialApp(home: YankiScreen(api: api, emergency: _FakeEmergency())),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Açık oda'), 100);
+    await tester.tap(find.text('Açık oda'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
+    expect(api.room, isFalse);
+    await tester.tap(find.text('Açık oda'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kabul ediyorum'));
+    await tester.pumpAndSettle();
+    expect(api.room, isTrue);
+  });
+
+  testWidgets('opens the open room and sends', (tester) async {
+    final api = _FakeApi()..room = true;
     await tester.pumpWidget(MaterialApp(home: YankiScreen(api: api, emergency: _FakeEmergency())));
     await tester.pumpAndSettle();
     expect(find.text('1 telefonla bağlı.'), findsOneWidget);
     expect(find.text('İstek'), findsOneWidget);
-    await tester.tap(find.text('Açık oda'));
+    await tester.tap(find.text('Açık oda').first);
     await tester.pumpAndSettle();
     expect(find.text('Mehmet #BEEF'), findsOneWidget);
     await tester.enterText(find.byType(TextField), ' merhaba ');

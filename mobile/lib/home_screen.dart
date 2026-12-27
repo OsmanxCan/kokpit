@@ -62,17 +62,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// A Kokpit notification was tapped.
+  /// A Kokpit notification was tapped, or a person's QR code was read.
   Future<void> _followLink() async {
-    if (_account == null) return;
     final link = await _kokpit.takeLink();
-    if (link == null || !link.startsWith('/') || !mounted) return;
+    if (link == null || !mounted) return;
+    if (link.startsWith('kokpit:')) return _addPerson(link);
+    if (_account == null || !link.startsWith('/')) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     setState(() => _tab = 0);
     await attempt(context, () async {
       final me = await _kokpit.me();
       if (mounted) await openPage(context, _kokpit, me, link);
     });
+  }
+
+  /// Any web page can open such an address, so nobody is added unasked.
+  Future<void> _addPerson(String code) async {
+    final go = await confirm(
+      context,
+      title: 'Kişi eklensin mi?',
+      text: 'Bu karekodu yanındaki kişinin telefonundan okuttuysan ekle. '
+          'Eklersen özel ve şifreli konuşabilirsiniz.',
+      button: 'Ekle',
+    );
+    if (!go || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (await attempt(context, () => _yanki.addByCode(code))) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Eklendi. Adı ilk buluşmada gelir.')),
+      );
+    }
   }
 
   @override
@@ -83,6 +102,8 @@ class _HomeScreenState extends State<HomeScreen> {
       api: _yanki,
       emergency: widget.emergency,
       events: _events,
+      onServerChats: () =>
+          attempt(context, () => _kokpit.openPanel('/sohbet')),
       onLocked: (locked) => setState(() => _locked = locked),
     );
     final both = _account != null;

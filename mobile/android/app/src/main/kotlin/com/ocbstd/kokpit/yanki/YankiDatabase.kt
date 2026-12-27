@@ -11,7 +11,7 @@ class ChatSummary(val chat: String, val last: ChatMessage?, val unread: Int)
 
 /** Everything Yankı keeps on this phone. Safe to use from several threads. */
 class YankiDatabase(context: Context) :
-    SQLiteOpenHelper(context, "yanki1.db", null, 2), PacketStore, ChatStore, ServerStore {
+    SQLiteOpenHelper(context, "yanki1.db", null, 3), PacketStore, ChatStore, ServerStore {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -48,6 +48,7 @@ class YankiDatabase(context: Context) :
         db.execSQL("CREATE TABLE server_chats (id INTEGER PRIMARY KEY NOT NULL, data TEXT NOT NULL)")
         db.execSQL("CREATE TABLE server_people (identity TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL)")
         createStatuses(db)
+        createSearch(db)
     }
 
     private fun createStatuses(db: SQLiteDatabase) = db.execSQL(
@@ -58,6 +59,30 @@ class YankiDatabase(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createStatuses(db)
+        if (oldVersion < 3) createSearch(db)
+    }
+
+    private fun createSearch(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE sightings (
+                id TEXT PRIMARY KEY NOT NULL, beacon TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
+                accuracy INTEGER NOT NULL, rssi INTEGER NOT NULL, at INTEGER NOT NULL
+            )""",
+        )
+        db.execSQL("CREATE INDEX sightings_at ON sightings (at)")
+        db.execSQL(
+            """CREATE TABLE households (
+                group_id TEXT NOT NULL, person_id TEXT NOT NULL, flat TEXT NOT NULL, people INTEGER NOT NULL,
+                note TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (group_id, person_id)
+            )""",
+        )
+        db.execSQL(
+            """CREATE TABLE marks (
+                group_id TEXT NOT NULL, person_id TEXT NOT NULL, fine INTEGER NOT NULL, by_id TEXT NOT NULL,
+                at INTEGER NOT NULL, PRIMARY KEY (group_id, person_id)
+            )""",
+        )
+        db.execSQL("CREATE TABLE roll_calls (group_id TEXT PRIMARY KEY NOT NULL, by_id TEXT NOT NULL, at INTEGER NOT NULL)")
     }
 
     // ---- packets -----------------------------------------------------------------------------
@@ -108,6 +133,12 @@ class YankiDatabase(context: Context) :
             "UPDATE packets SET raw = NULL WHERE own = 0 AND raw IS NOT NULL AND id NOT IN (" +
                 "SELECT id FROM packets WHERE own = 0 AND raw IS NOT NULL " +
                 "ORDER BY priority DESC, created_at DESC LIMIT $MAX_CARRIED)",
+        )
+    }
+
+    fun trimSightings(before: Long) {
+        writableDatabase.execSQL(
+            "DELETE FROM sightings WHERE at < $before OR id NOT IN (SELECT id FROM sightings ORDER BY at DESC LIMIT $MAX_SIGHTINGS)",
         )
     }
 
@@ -235,6 +266,84 @@ class YankiDatabase(context: Context) :
         writableDatabase.delete("statuses", "person_id = ?", arrayOf(personId))
     }
 
+    override fun save(id: String, sighting: Sighting) {
+        insert(
+            "sightings",
+            ContentValues().apply {
+                put("id", id)
+                put("beacon", sighting.beacon)
+                put("latitude", sighting.place.latitude)
+                put("longitude", sighting.place.longitude)
+                put("accuracy", sighting.place.accuracyM)
+                put("rssi", sighting.rssi)
+                put("at", sighting.at)
+            },
+        )
+    }
+
+    /** Newest first. Limited: anyone can send them. */
+    fun sightings(since: Long): List<Sighting> = readableDatabase.rawQuery(
+        "SELECT beacon, latitude, longitude, accuracy, rssi, at FROM sightings WHERE at >= $since ORDER BY at DESC LIMIT 2000", null,
+    ).all { Sighting(it.getString(0), Place(it.getDouble(1), it.getDouble(2), it.getInt(3), it.getLong(5)), it.getInt(4), it.getLong(5)) }
+
+    // ---- roll calls --------------------------------------------------------------------------
+
+    override fun save(household: Household) {
+        if ((household(household.groupId, household.personId)?.at ?: -1) >= household.at) return
+        replace(
+            "households",
+            ContentValues().apply {
+                put("group_id", household.groupId)
+                put("person_id", household.personId)
+                put("flat", household.flat)
+                put("people", household.people)
+                put("note", household.note)
+                put("at", household.at)
+            },
+        )
+    }
+
+    override fun household(groupId: String, personId: String): Household? = households(groupId).firstOrNull { it.personId == personId }
+
+    fun households(groupId: String): List<Household> = readableDatabase.rawQuery(
+        "SELECT person_id, flat, people, note, at FROM households WHERE group_id = ?", arrayOf(groupId),
+    ).all { Household(groupId, it.getString(0), it.getString(1), it.getInt(2), it.getString(3), it.getLong(4)) }
+
+    override fun save(mark: Mark) {
+        if ((marks(mark.groupId).firstOrNull { it.personId == mark.personId }?.at ?: -1) >= mark.at) return
+        replace(
+            "marks",
+            ContentValues().apply {
+                put("group_id", mark.groupId)
+                put("person_id", mark.personId)
+                put("fine", if (mark.fine) 1 else 0)
+                put("by_id", mark.byId)
+                put("at", mark.at)
+            },
+        )
+    }
+
+    fun marks(groupId: String): List<Mark> = readableDatabase.rawQuery(
+        "SELECT person_id, fine, by_id, at FROM marks WHERE group_id = ?", arrayOf(groupId),
+    ).all { Mark(groupId, it.getString(0), it.getInt(1) != 0, it.getString(2), it.getLong(3)) }
+
+    override fun save(call: RollCall): Boolean {
+        if ((rollCall(call.groupId)?.at ?: -1) >= call.at) return false
+        replace(
+            "roll_calls",
+            ContentValues().apply {
+                put("group_id", call.groupId)
+                put("by_id", call.byId)
+                put("at", call.at)
+            },
+        )
+        return true
+    }
+
+    fun rollCall(groupId: String): RollCall? =
+        readableDatabase.rawQuery("SELECT by_id, at FROM roll_calls WHERE group_id = ?", arrayOf(groupId))
+            .all { RollCall(groupId, it.getString(0), it.getLong(1)) }.firstOrNull()
+
     private fun status(c: Cursor): PersonStatus? {
         val content = Content.decode(c.getBlob(1)) as? Content.Report ?: return null
         return PersonStatus(c.getString(0), content.status, c.getLong(2), c.getInt(3) != 0)
@@ -298,6 +407,7 @@ class YankiDatabase(context: Context) :
     private companion object {
         /** Other people's packets, at most 4 KB each. */
         const val MAX_CARRIED = 5000
+        const val MAX_SIGHTINGS = 5000
         const val PEOPLE = "SELECT keys, name, alias, trust, verified FROM people"
         const val GROUPS = "SELECT id, secret, title, members FROM groups_"
         const val STATUSES = "SELECT person_id, content, at, open FROM statuses"

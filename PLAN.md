@@ -14,8 +14,9 @@ Planlanan sürümlerin kapsamı onaylandıkça burada güncellenir. Her sürüm�
 | C | Sunucu bağlantısı: cihaz kaydı, eşitleme, köprü | Kod hazır, telefon testi bekliyor |
 | D | Acil durum: iyiyim / yardım, enkaz modu, sarsıntı teyidi, AFAD | Kod hazır, telefon testi bekliyor |
 | E | Çalışma alanı, yönetici ekranları, Ayarlar | Kod hazır, telefon testi bekliyor |
-| F | Sinyal haritası, bina yoklaması, APK paylaşma | Sırada |
-| G | Yayın: Google Play, GitHub, iPhone | Bekliyor |
+| F | Sinyal haritası, bina yoklaması, APK paylaşma | Kod hazır, telefon testi bekliyor |
+| G | Yayın: Google Play, GitHub | Hazırlık bitti, yükleme sende |
+| H | iPhone | Sonraya |
 
 Telefon testi ayrıca bekleyenler: 1.2 (PWA) ve 1.3 (Dosya Feneri).
 
@@ -325,7 +326,7 @@ Kokpit'in telefon uygulaması. İnternet varken sunucuyla, yokken yakındaki tel
 
 ### Uygulamayı internetsiz paylaşma (Android)
 - Uygulama kendi APK'sini paylaşır: sistemin yakındaki cihazlara paylaşımı veya telefonun açtığı Wi-Fi ağı + karekod.
-- Google Play sürümü parçalı kurulduğu için paylaşılacak tek parça APK ayrıca hazırlanmalı.
+- Google Play normalde uygulamayı parçalı kurar ve parça başka telefona kurulamaz; bu yüzden parçalama kapatıldı.
 
 ### Sunucuda gerekenler
 - Kayıtlı cihazlar: ekleme, listeleme, iptal.
@@ -339,8 +340,16 @@ Kokpit'in telefon uygulaması. İnternet varken sunucuyla, yokken yakındaki tel
 - [ ] **C. Sunucu bağlantısı:** cihaz kaydı, sohbet, eşitleme, köprü. (Kod yazıldı, telefon testi bekliyor; aşağıda.)
 - [ ] **D. Acil durum:** iyiyim / yardım, enkaz modu, sarsıntı teyidi, AFAD. (Kod yazıldı, telefon testi bekliyor; aşağıda.)
 - [ ] **E. Çalışma alanı, yönetici ekranları ve Ayarlar.** (Kod yazıldı, telefon testi bekliyor; aşağıda.)
-- [ ] **F. Sinyal haritası, bina yoklaması, APK paylaşma**
-- [ ] **G. Yayın:** Google Play kapalı test, GitHub'da APK; ardından iPhone (TestFlight)
+- [ ] **F. Sinyal haritası, bina yoklaması, APK paylaşma.** (Kod yazıldı, telefon testi bekliyor; aşağıda.)
+- [ ] **G. Yayın:** Google Play iç test, kapalı test, herkese açma; GitHub'da APK. (Hazırlık bitti: imza, metinler, görseller, form cevapları. Adımlar `mobile/YAYIN.md`'de.)
+  - [ ] Yükleme anahtarı oluşturuldu ve yedeklendi
+  - [ ] destek@ocbstd.com posta alıyor
+  - [ ] İç testte aile telefonlarına Play'den kuruldu (en fazla 100 kişi, e-posta listesiyle)
+  - [ ] A-F test listeleri iç test sürümüyle yapıldı
+  - [ ] Mağaza sayfası, formlar, ön plan hizmeti videoları
+  - [ ] Kapalı test: yeni kişisel hesap olduğu için en az 12 kişi, 14 gün kesintisiz
+  - [ ] Herkese açık; Play'in imzaladığı APK GitHub'da
+- [ ] **H. iPhone:** Bluetooth katmanı Swift ile yazılacak, TestFlight. Mac ve ücretli Apple geliştirici hesabı gerekir; ailede iPhone olmadığı için sonraya.
 
 ### A aşaması: kararlar
 - **Hedef:** Android 7.0 (API 24) ve üstü bütün telefonlar. Marka ayrımı yok; arka planda uygulama kapatan telefonlar için pil izni ekranı var.
@@ -358,10 +367,11 @@ Kokpit'in telefon uygulaması. İnternet varken sunucuyla, yokken yakındaki tel
 - [ ] Bir gece açık kalınca pil tüketimi
 
 ### B aşaması: kararlar
-- **Açık oda:** yakındaki herkes okur, imzalıdır ama şifreli değildir. Afette tanımadığın birine seslenebilmek için var.
+- **Açık oda:** yakındaki herkes okur, imzalıdır ama şifreli değildir. Afette tanımadığın birine seslenebilmek için var. **Varsayılan kapalı**, kullanıcı isterse açar; kapalıyken de yabancıların yardım çağrıları duyulur ve mesajlar taşınır.
+- **Yankı listesi iki başlık:** Kokpit sohbetleri (sunucuyla eşitlenir, web'de görünür) ve sadece telefonlarda olanlar (sunucuya hiç gitmez).
 - **Özel sohbet ve grup:** uçtan uca şifreli. Taşıyan telefon ne içeriği ne de kimden kime olduğunu görür. Taşıyıcının gördüğü: zaman, boyut, tür (açık, özel, grup) ve öncelik.
 - **Şifreleme telefonun kendi altyapısıyla** (P-256, AES-256-GCM); Android 7'den itibaren, iPhone'da ve sunucudaki Go'da ayrıca paket gerektirmeden var. Kotlin kodu, Python'la yazılmış bağımsız bir sürümle karşılıklı doğrulandı ([mobile/vektorler.json](mobile/vektorler.json)).
-- **Kişi ekleme:** açık odadaki mesajdan veya kodla. Tanınmayan biri yazarsa "istek" olur; kabul edilene kadar ona mesajının ulaştığı bile söylenmez. Yan yana karşılaştırılan 30 haneli güvenlik kodu, araya girilmediğini doğrular.
+- **Kişi ekleme:** karekodla, kodla veya açık odadaki mesajdan. Tanınmayan biri yazarsa "istek" olur; kabul edilene kadar ona mesajının ulaştığı bile söylenmez. Yan yana karşılaştırılan 30 haneli güvenlik kodu, araya girilmediğini doğrular.
 - **Bluetooth kapalıyken de yazılır:** mesaj "yolda" kalır, ilk karşılaşmada gider. Özel sohbette "ulaştı" bilgisi gelir.
 - Telefon başkaları için en çok 5000 mesaj taşır; dolunca en eski sohbetler bırakılır, yardım çağrıları en son.
 
@@ -446,7 +456,7 @@ Bilinen sınırlar:
 Bilinen sınırlar:
 - Bildirimler için Yankı'nın açık olması gerekir (arka plan servisi odur). Uygulama kapalıyken biriken bildirimler sunucuda en çok 24 saat ve bellekte durur; sunucu yeniden başlarsa telefona gitmez, panelde görünür.
 - Uygulama arka plana geçince panel ekranı durur: müzik arka planda çalmaz, büyük yükleme yarıda kalabilir.
-- Telefonun paylaş menüsünde Kokpit yok (PWA'da var); karekodla kişi ekleme de sonraya kaldı.
+- Telefonun paylaş menüsünde Kokpit yok (PWA'da var); karekodla kişi ekleme F aşamasında geldi.
 - Şifresini uygulamadan değiştiren kullanıcının bütün telefonları gibi o telefonu da düşer, yeniden bağlanması gerekir.
 
 ### E aşaması: test listesi
@@ -457,6 +467,36 @@ Bilinen sınırlar:
 - [ ] Görev atanınca ve bir site çökünce bildirim geliyor, dokununca ilgili ekran açılıyor
 - [ ] Panelden telefonu kaldırınca açık ekran kapanıyor
 - [ ] Ekran döndürme, koyu ve açık tema
+
+### F aşaması: kararlar
+- **Arama haritası:** yardım işareti veren telefonun yanından geçen telefon, işareti nerede ve ne güçte duyduğunu yayar. Kayıtlar telefonlar arasında taşınır; yeterince kayıt gelince telefonun yaklaşık yeri hesaplanır. İnternet ve harita verisi gerekmez: ekran kuzey yukarıda basit bir şema çizer, istenirse telefonun harita uygulaması açılır.
+- **Geçen kişi adsızdır:** her kayıt yeni üretilen bir anahtarla imzalanır, içinde ad veya kimlik yoktur. Sadece depreme hazırlığı açmış ve "Arama haritasına yardım et" açık olan telefon gönderir; yakında yardım isteyen yoksa hiçbir şey gitmez.
+- **Bina yoklaması:** şifreli grubun üzerine kurulu. Üyeler daireyi, kişi sayısını ve notu önceden yazar. "Yoklama başlat" bütün üyelere sorar, bildirimden cevaplanır. Telefonu susan üye için başkası "gördüm, iyi" veya "yardım lazım" diyebilir; kimin bildirdiği yazar. Bir grupta en fazla 25 telefon; büyük binada blok veya kat kat grup kurulur.
+- **Uygulamayı verme:** önce Android'in paylaşımı (Quick Share, Bluetooth). Olmazsa telefon internetsiz bir Wi-Fi ağı açar; karşıdaki iki karekodu okutup indirir. Ağ 20 dakika sonra veya ekrandan çıkınca kapanır.
+- **Karekodla kişi ekleme:** karşıdaki kendi kamerasıyla okutur, uygulama sormadan kimseyi eklemez. Açık odaya gerek kalmadı.
+
+Bilinen sınırlar:
+- Yer tahmini kabadır: en iyi halde 10-20 m, enkaz ve duvar yanıltır. Yanından en az birkaç telefon geçmeli.
+- Kötü niyetli biri sahte kayıt yayabilir; harita ipucudur, kanıt değildir.
+- iPhone'a uygulama verilemez. Bazı kamera uygulamaları kişi karekodunu açmaz, yazıyı gösterir; kod o zaman elle yapıştırılır.
+- Bazı telefonlar kendi erişim noktası açıkken bu Wi-Fi ağını açamaz.
+- Google Play'in "otomatik koruma" ayarı kapalı kalmalı, yoksa elden verilen kopya açılmaz (G aşaması).
+
+### F aşaması: test listesi
+- [ ] Bir telefon yardım isterken ikincisi konumu açık halde yanından geçiyor; üçüncü telefonda haritada yaklaşık yeri görünüyor
+- [ ] Bina grubu: daire bilgileri herkeste görünüyor, sonradan eklenen de görüyor
+- [ ] Yoklama başlatınca üyelere bildirim geliyor, bildirimden "İyiyim" listeye düşüyor
+- [ ] "Paylaş" ile Quick Share veya Bluetooth'tan gönderilen uygulama kuruluyor
+- [ ] Wi-Fi ağı ve iki karekodla indirme çalışıyor (Google Play'den kurulmuş telefondan da)
+- [ ] Kişi karekodu kamerayla okununca uygulama açılıp soruyor
+
+### G aşaması: kararlar
+- Google'ın sohbet kuralları için kullanım koşulları kabulü, açık oda kuralları, mesajı ve kişiyi **bildirme** eklendi. Bildirim e-postayla gider: telefonlar arası mesajları gören bir sunucu yok.
+- Konum izninden önce, uygulama kapalıyken de kullanıldığını anlatan açıklama çıkar.
+- Yükleme anahtarı deponun dışında; `key.properties` commit edilmez. Yoksa derleme deneme anahtarıyla imzalanır.
+- Play'in otomatik koruması kapalı kalır: açılırsa elden verilen kopya kullanıcıyı Play'e yönlendirir.
+- GitHub'a Play'in imzaladığı APK konur, sürüm "son sürüm" olarak işaretlenmez; yoksa panelin güncellemesi bozulur.
+- Gelen riskler: Google pil kısıtlaması iznini veya tam ekran bildirimi reddedebilir. İkisi olmadan da uygulama çalışır, izinleri kullanıcı ayarlardan verir.
 
 Gelecek sürümler: LoRa (Meshtastic benzeri cihazlarla uzun mesafe).
 

@@ -85,6 +85,11 @@ class EmergencyControl(private val context: Context, private val yanki: Yanki) {
         get() = prefs.getBoolean("tell_nearby", true)
         set(value) = prefs.edit().putBoolean("tell_nearby", value).apply()
 
+    /** While passing a phone that calls for help, tells others where, without a name. */
+    var mapping: Boolean
+        get() = prefs.getBoolean("mapping", true)
+        set(value) = prefs.edit().putBoolean("mapping", value).apply()
+
     /** Conversations that are not told. Everyone else is, also people added later. */
     var untold: Set<String>
         get() = prefs.getStringSet("untold", null)?.toSet().orEmpty()
@@ -155,6 +160,38 @@ class EmergencyControl(private val context: Context, private val yanki: Yanki) {
         act { core.trigger(why, autoReport) }
         if (view.active) locator.seek()
     }
+
+    /** The radio hears a phone that calls for help. Only who has set up emergency mode was told about this. */
+    fun heard(beacon: String, rssi: Int) {
+        if (!ready || !mapping || signalling || !locator.allowed) return
+        val now = System.currentTimeMillis()
+        val s = sighter.hear(beacon, rssi, locator.current, now)
+        if (s != null) {
+            lastSighting = now
+            yanki.log("yardım işareti duyuldu: ${MeshCore.short(beacon)}, $rssi dBm; yeri paylaşıldı")
+            yanki.chats.sighted(s)
+        }
+        // Who walks on needs new positions; who stays near the phone doesn't, and GPS costs battery.
+        val pause = if (now - lastSighting < WALKING_MS) 0 else STANDING_MS
+        if (now - lastSearch > pause) {
+            lastSearch = now
+            locator.seek()
+        }
+    }
+
+    private val sighter = Sighter()
+    private var lastSighting = 0L
+    private var lastSearch = 0L
+
+    /** Someone started a roll call in a group. */
+    fun asked(person: Person, group: Group, at: Long) {
+        val now = System.currentTimeMillis()
+        if (now - at > ASKED_AGE_MS || now - (lastAsked[group.id] ?: 0) < ASKED_EVERY_MS || view.active) return
+        lastAsked[group.id] = now
+        yanki.service?.notifyRollCall(person, group)
+    }
+
+    private val lastAsked = HashMap<String, Long>()
 
     /** Someone who searches asks for a sound. Only a phone that signals for help obeys. */
     fun ring() {
@@ -325,6 +362,10 @@ class EmergencyControl(private val context: Context, private val yanki: Yanki) {
         private const val ASK_HOLD_MS = 60_000L
         private const val SENSOR_HOLD_MS = 10_000L
         private const val ALONE_TICK_MS = 5_000L
+        private const val WALKING_MS = 3 * 60_000L
+        private const val STANDING_MS = 15 * 60_000L
+        private const val ASKED_AGE_MS = 6 * 60 * 60_000L
+        private const val ASKED_EVERY_MS = 10 * 60_000L
         private const val RING_EVERY_MS = 20_000L
         private const val RING_MS = 10_000L
         private const val WHISTLE_BY_HAND_MS = 60_000L

@@ -81,6 +81,10 @@ AES-256-GCM, 12 baytlık sıfır nonce (her anahtar tek mesajlıktır), ek veri 
 | 5 iletilen | kullanıcı kimliği (ad gibi), ad, metin uzunluğu (2), metin. Sadece Kokpit sohbetinde ve sadece sunucunun imzasıyla geçerli |
 | 6 durum | hal (1: 0 iyi, 1 yardım, 2 cevap vermedi), pil (1; 255 bilinmiyor), kişi sayısı (1; 0 söylenmedi), konum var mı (1), varsa konum (18), düğüm kimliği (8), ad, not uzunluğu (1), not (0-200) |
 | 7 düdük çal | boş. Sadece özel; sadece yardım işareti veren telefon uyar |
+| 8 duyuldu | düğüm kimliği (8), konum (18), sinyal gücü dBm (1, işaretli). Sadece açık; paketi **her seferinde yeni üretilen** bir anahtar imzalar, duyanın kimliği yazmaz |
+| 9 daire | ad, kat ve daire (uzunluk 1 + metin), kişi sayısı (1), not uzunluğu (1), not. Sadece grup |
+| 10 yoklama | ad. Sadece grup: "herkes iyi mi?" |
+| 11 üye hakkında | ad, üyenin kimliği (16), hal (1: 1 iyi, 0 yardım lazım). Sadece grup |
 
 Konum: enlem × 10⁶ (4, işaretli), boylam × 10⁶ (4, işaretli), doğruluk metre (2), ölçüm zamanı ms (8).
 
@@ -88,7 +92,7 @@ Konum: enlem × 10⁶ (4, işaretli), boylam × 10⁶ (4, işaretli), doğruluk 
 
 - Bir kimlik bir telefonda bir kez kabul edilir. Sekme sınırı yoktur; döngüyü bu kural durdurur.
 - Yeni paket, gönderen dışındaki bütün bağlı telefonlara iletilir. Karşılaşmada önce yüksek öncelikli, sonra yeni olanlar gider.
-- Durum "iyi" ise paketin önceliği 1, diğer hallerde 2 olmalıdır. Açık odada önceliği 0'dan büyük olan ama bu kurala uyan bir durum taşımayan paket iletilmez.
+- Durum "iyi" ise paketin önceliği 1, diğer hallerde 2 olmalıdır. "Duyuldu" paketinin önceliği 1'dir. Açık odada önceliği 0'dan büyük olan ama bu iki türden birini doğru öncelikle taşımayan paket iletilmez.
 - İmzası geçersiz açık paket iletilmez. Şifreli paketi taşıyan telefon doğrulayamaz, olduğu gibi iletir.
 - Yazılmasından 72 saat geçen paket iletilmez ve kabul edilmez. 24 saatten fazla ileri tarihli olan kabul edilmez.
 - Bir bağlantıdan 10 dakikada 1500'den fazla paket gelirse bağlantı kapatılır.

@@ -31,6 +31,18 @@ sealed class Content {
     /** "Make a sound so that I can find you." Obeyed only by a phone that signals for help. */
     class Ring : Content()
 
+    /** Somewhere a call for help was heard. Sent openly under a key made for this one packet. */
+    class Seen(val beacon: String, val place: Place, val rssi: Int) : Content()
+
+    /** A member's home, for the group's roll call. */
+    class Home(val name: String, val flat: String, val people: Int, val note: String) : Content()
+
+    /** "How are you all?", to a whole group. */
+    class Ask(val name: String) : Content()
+
+    /** What the sender knows about another member whose phone is silent. */
+    class About(val name: String, val personId: String, val fine: Boolean) : Content()
+
     fun encode(): ByteArray {
         val out = ByteArrayOutputStream()
         when (this) {
@@ -73,20 +85,35 @@ sealed class Content {
                 out.write(battery ?: 255)
                 out.write(people.coerceIn(0, 255))
                 out.write(if (place == null) 0 else 1)
-                if (place != null) {
-                    out.write(
-                        ByteBuffer.allocate(18).putInt((place.latitude * 1e6).roundToInt()).putInt((place.longitude * 1e6).roundToInt())
-                            .putShort(place.accuracyM.coerceIn(0, 65535).toShort()).putLong(place.at).array(),
-                    )
-                }
+                if (place != null) out.place(place)
                 out.write(beacon.fromHex())
                 out.text8(name, MAX_NAME)
-                val raw = note.toByteArray()
-                require(raw.size <= MAX_NOTE)
-                out.write(raw.size)
-                out.write(raw)
+                out.note(note)
             }
             is Ring -> out.write(7)
+            is Seen -> {
+                out.write(8)
+                out.write(beacon.fromHex())
+                out.place(place)
+                out.write(rssi)
+            }
+            is Home -> {
+                out.write(9)
+                out.text8(name, MAX_NAME)
+                out.text8(flat, MAX_NAME)
+                out.write(people.coerceIn(0, 255))
+                out.note(note)
+            }
+            is Ask -> {
+                out.write(10)
+                out.text8(name, MAX_NAME)
+            }
+            is About -> {
+                out.write(11)
+                out.text8(name, MAX_NAME)
+                out.write(personId.fromHex())
+                out.write(if (fine) 1 else 0)
+            }
         }
         return out.toByteArray()
     }
@@ -128,6 +155,16 @@ sealed class Content {
                     5 -> Relayed(b.text8() ?: return null, b.text8() ?: return null, b.text16() ?: return null)
                     6 -> Report(b.status() ?: return null)
                     7 -> Ring()
+                    8 -> Seen(b.take(8).toHex(), b.place() ?: return null, b.get().toInt())
+                    9 -> Home(b.text8() ?: return null, b.text8() ?: return null, b.get().toInt() and 0xff, b.note() ?: return null)
+                    10 -> Ask(b.text8() ?: return null)
+                    11 -> {
+                        val name = b.text8() ?: return null
+                        val person = b.take(PublicIdentity.ID).toHex()
+                        val fine = b.get().toInt()
+                        if (fine !in 0..1) return null
+                        About(name, person, fine == 1)
+                    }
                     else -> return null
                 }
                 if (b.hasRemaining()) null else content
@@ -153,21 +190,38 @@ sealed class Content {
             val people = get().toInt() and 0xff
             val place = when (get().toInt()) {
                 0 -> null
-                1 -> {
-                    val lat = int / 1e6
-                    val lon = int / 1e6
-                    val accuracy = short.toInt() and 0xffff
-                    if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
-                    Place(lat, lon, accuracy, long)
-                }
+                1 -> place() ?: return null
                 else -> return null
             }
             val beacon = take(8).toHex()
             val name = text8() ?: return null
-            val size = get().toInt() and 0xff
-            if (size > MAX_NOTE) return null
-            val note = utf8(take(size)) ?: return null
+            val note = note() ?: return null
             return Status(condition, battery.takeIf { it <= 100 }, people, place, beacon, name, note)
+        }
+
+        private fun ByteArrayOutputStream.place(place: Place) = write(
+            ByteBuffer.allocate(18).putInt((place.latitude * 1e6).roundToInt()).putInt((place.longitude * 1e6).roundToInt())
+                .putShort(place.accuracyM.coerceIn(0, 65535).toShort()).putLong(place.at).array(),
+        )
+
+        private fun ByteBuffer.place(): Place? {
+            val lat = int / 1e6
+            val lon = int / 1e6
+            val accuracy = short.toInt() and 0xffff
+            val at = long
+            return if (lat in -90.0..90.0 && lon in -180.0..180.0) Place(lat, lon, accuracy, at) else null
+        }
+
+        private fun ByteArrayOutputStream.note(text: String) {
+            val raw = text.toByteArray()
+            require(raw.size <= MAX_NOTE)
+            write(raw.size)
+            write(raw)
+        }
+
+        private fun ByteBuffer.note(): String? {
+            val size = get().toInt() and 0xff
+            return if (size <= MAX_NOTE) utf8(take(size)) else null
         }
 
         private fun ByteArrayOutputStream.text16(text: String) {

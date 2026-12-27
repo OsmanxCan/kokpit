@@ -25,6 +25,22 @@ internal class MemoryChats : ChatStore {
         statuses[status.personId] = status
         return true
     }
+    val sightings = LinkedHashMap<String, Sighting>()
+    val homes = HashMap<String, Household>()
+    val marks = HashMap<String, Mark>()
+    val calls = HashMap<String, RollCall>()
+    override fun save(id: String, sighting: Sighting) { sightings.putIfAbsent(id, sighting) }
+    override fun save(household: Household) {
+        val key = household.groupId + household.personId
+        if ((homes[key]?.at ?: -1) < household.at) homes[key] = household
+    }
+    override fun household(groupId: String, personId: String) = homes[groupId + personId]
+    override fun save(mark: Mark) { if ((marks[mark.personId]?.at ?: -1) < mark.at) marks[mark.personId] = mark }
+    override fun save(call: RollCall): Boolean {
+        if ((calls[call.groupId]?.at ?: -1) >= call.at) return false
+        calls[call.groupId] = call
+        return true
+    }
     override fun person(id: String) = people[id]
     override fun save(person: Person) { people[person.id] = person }
     override fun group(id: String) = groups[id]
@@ -66,6 +82,9 @@ internal class World(val chunk: Int = 20) {
         var rings = 0
         override fun onShake(node: String) { shakes.add(node) }
         override fun onStatus(person: Person, status: Status) { statuses.add(status) }
+        val rollCalls = ArrayList<String>()
+        override fun onRollCall(person: Person, group: Group, at: Long) { rollCalls.add("${person.name} ${group.title}") }
+        override fun onSearch() = Unit
         override fun onRing() { rings++ }
         override fun log(text: String) = Unit
         override fun onMessage(message: ChatMessage) {

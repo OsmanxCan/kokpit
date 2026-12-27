@@ -13,6 +13,13 @@ class _FakeYanki extends YankiApi {
   _FakeYanki({this.account = true});
 
   bool account;
+  final added = <String>[];
+
+  @override
+  Future<String> addByCode(String code) async {
+    added.add(code);
+    return 'id';
+  }
   final controller = StreamController<String>.broadcast();
 
   @override
@@ -228,6 +235,26 @@ void main() {
     final kokpit = _FakeKokpit()..link = '/gorevler?gorev=3';
     await _show(tester, kokpit);
     expect(kokpit.opened, ['/gorevler?gorev=3 false']);
+  });
+
+  testWidgets('says which conversations the web shows', (tester) async {
+    final kokpit = _FakeKokpit();
+    await _show(tester, kokpit);
+    await tester.tap(find.text('Yankı ve acil durum'));
+    await tester.pumpAndSettle();
+    expect(find.text("Web'de de görünür"), findsOneWidget);
+    await tester.tap(find.text('Yeni sohbet'));
+    await tester.pumpAndSettle();
+    expect(kokpit.opened, ['/sohbet false']);
+  });
+
+  testWidgets('a QR code asks before adding', (tester) async {
+    final yanki = _FakeYanki(account: false);
+    await _show(tester, _FakeKokpit()..link = 'kokpit:0a1b', yanki: yanki);
+    expect(yanki.added, isEmpty);
+    await tester.tap(find.text('Ekle'));
+    await tester.pumpAndSettle();
+    expect(yanki.added, ['kokpit:0a1b']);
   });
 
   testWidgets('without an account there is only Yankı', (tester) async {
